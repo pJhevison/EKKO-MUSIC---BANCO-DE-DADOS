@@ -65,6 +65,7 @@ export function Curtidas() {
 }
 
 export function Historico() {
+  const { minimo } = usePlayer();
   const [aba, setAba] = useState<'recentes' | 'mais'>('recentes');
   const hist = useDados<{ musica: Musica; em: string; segundos: number; origem?: string }[]>('/eu/historico');
   const mais = useDados<{ musica: Musica; total: number; ultima: string }[]>('/eu/mais-ouvidas?limite=50');
@@ -75,10 +76,10 @@ export function Historico() {
   }, []);
   return (
     <div className="pagina">
-      <Cabecalho titulo="Histórico de reprodução" subtitulo="Só entram aqui as músicas ouvidas por pelo menos 30 segundos." />
+      <Cabecalho titulo="Histórico de reprodução" subtitulo={`Só entram aqui as músicas ouvidas por pelo menos ${minimo} segundos.`} />
       <Abas abas={[{ id: 'recentes', rotulo: 'Tocadas recentemente' }, { id: 'mais', rotulo: 'Mais ouvidas' }]} atual={aba} aoMudar={setAba} />
       {aba === 'recentes' && (hist.carregando && !hist.dados ? <Carregando /> : hist.erro ? <Erro texto={hist.erro} /> : (hist.dados?.length ?? 0) === 0
-        ? <Vazio titulo="Seu histórico está vazio" texto="Ouça uma música por pelo menos 30 segundos e ela aparecerá aqui." />
+        ? <Vazio titulo="Seu histórico está vazio" texto={`Ouça uma música por pelo menos ${minimo} segundos e ela aparecerá aqui.`} />
         : <ListaFaixas itens={hist.dados!.map((h, i) => ({ chave: `${h.musica.id}-${i}`, musica: h.musica, extra: <span title={`${tempo(h.segundos)} ouvidos${h.origem ? ' (dado de demonstração)' : ''}`}>{dataHora(h.em)}{h.origem === 'demo' && <small className="texto-suave"> demo</small>}</span> }))} colunaExtra="Quando" />)}
       {aba === 'mais' && (mais.carregando && !mais.dados ? <Carregando /> : (mais.dados?.length ?? 0) === 0
         ? <Vazio titulo="Ainda não há músicas mais ouvidas" />
@@ -183,8 +184,8 @@ export function PaginaPlaylist() {
       {faixas.length === 0
         ? <Vazio titulo="Esta playlist está vazia" texto={podeEditar ? 'Use o menu de opções de qualquer música e escolha “Adicionar à playlist”.' : undefined} acao={podeEditar ? <Link to="/buscar" className="botao botao-primario">Buscar músicas</Link> : undefined} />
         : <ListaFaixas itens={dados.faixas.map((f: any) => ({ musica: f.musica, extra: f.adicionadaPor ? <span title={dataHora(f.adicionadaEm)}>{f.adicionadaPor}</span> : '—' }))}
-            colunaExtra="Quem incluiu" aoRemover={podeEditar ? (m) => remover(m) : undefined} ordenavel={podeEditar ? reordenar : undefined} />}
-      {podeEditar && faixas.length > 1 && <p className="texto-suave pequeno">Arraste as linhas para reorganizar a ordem.</p>}
+            colunaExtra="Quem incluiu" aoRemover={podeEditar ? (m) => remover(m) : undefined} ordenavel={ehDono ? reordenar : undefined} />}
+      {ehDono && faixas.length > 1 && <p className="texto-suave pequeno">Arraste as linhas para reorganizar a ordem.</p>}
 
       {editando && <EditarPlaylist pl={pl} fechar={() => { setEditando(false); if (params.get('editar')) setParams({}, { replace: true }); }} aoSalvar={() => { recarregar(); recarregarPlaylists(); }} temColaboradores={dados.colaboradores.length > 0} />}
       {convidando && <ConvidarColaborador id={id} fechar={() => setConvidando(false)} aoConvidar={() => { recarregar(); recarregarPlaylists(); }} />}

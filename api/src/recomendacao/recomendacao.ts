@@ -33,7 +33,9 @@ export class RecomendacaoController {
       } : null,
       paraVoce: paraVoce.map((r) => ({
         ...r,
-        motivo: `${r.ouvintesEmComum} ${r.ouvintesEmComum === 1 ? 'pessoa que ouviu' : 'pessoas que ouviram'} ${r.porque.map((t: string) => `“${t}”`).join(' e ')} também ${r.ouvintesEmComum === 1 ? 'ouviu' : 'ouviram'} esta`,
+        motivo: r.porque.length
+          ? `${r.ouvintesEmComum} ${r.ouvintesEmComum === 1 ? 'pessoa que ouviu' : 'pessoas que ouviram'} ${r.porque.map((t: string) => `“${t}”`).join(' e ')} também ${r.ouvintesEmComum === 1 ? 'ouviu' : 'ouviram'} esta`
+          : `${r.ouvintesEmComum} ${r.ouvintesEmComum === 1 ? 'pessoa com gosto parecido com o seu ouviu' : 'pessoas com gosto parecido com o seu ouviram'} esta`,
       })),
       porGenero: porGenero.map((r) => ({ ...r, motivo: `Combina com ${r.tags.join(' e ')}, gêneros que você ouve` })),
       deArtistas: deArtistas.map((r) => ({ ...r, motivo: `De ${r.artista}, que você segue` })),

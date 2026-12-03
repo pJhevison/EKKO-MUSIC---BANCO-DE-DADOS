@@ -80,6 +80,7 @@ O ponto central do projeto é a camada de dados. O domínio de um streaming é u
 - Histórico de reprodução e músicas mais ouvidas
 - Playlists próprias e colaborativas
 - Recomendações explicadas e visualização do próprio grafo de escuta
+- Painel “Tocando agora” com mini-clipe em loop e prévia da letra
 
 </td>
 <td width="50%" valign="top">
@@ -89,6 +90,7 @@ O ponto central do projeto é a camada de dados. O domínio de um streaming é u
 - Painel com indicadores lidos diretamente do Neo4j
 - Gerenciamento de usuários, músicas, artistas, álbuns, produtores e tags
 - Metadados flexíveis por música, sem migração de esquema
+- Envio de mini-clipe (vídeo curto em loop) por música
 - Classificação de conteúdo explícito
 - Importação de músicas (Audius, Deezer, pasta local e upload)
 - Estatísticas de reprodução por artista e por dia
@@ -105,7 +107,7 @@ O ponto central do projeto é a camada de dados. O domínio de um streaming é u
 
 | Regra | Como é garantida |
 |---|---|
-| Uma reprodução só conta a partir de 30 segundos ouvidos | O player soma apenas o tempo efetivamente tocado; a API descarta eventos abaixo do mínimo |
+| Uma reprodução só conta a partir de 30 segundos ouvidos (10 s no modo de apresentação) | O player soma apenas o tempo efetivamente tocado; a API descarta eventos abaixo do mínimo |
 | O reenvio de um evento não gera contagem dupla | Identificador do evento + restrição de unicidade `ouviu_id` |
 | Uma música não se repete na mesma playlist, mesmo sob concorrência | Bloqueio da playlist na transação + restrição `contemfaixachave` |
 | Conteúdo explícito fica oculto para menores de 18 anos | Idade calculada no próprio Cypher a partir da data de nascimento |
@@ -362,9 +364,12 @@ RETURN count(*) AS removidos
 MATCH (m:Musica {id: $id})
 UNWIND $artistas AS x
 MATCH (a:Artista {id: x.id})
-CREATE (m)-[:INTERPRETADA_POR {papel: x.papel, ordem: toInteger(x.ordem)}]->(a)
-RETURN count(*) AS n
+MERGE (m)-[r:INTERPRETADA_POR]->(a)
+  ON CREATE SET r.papel = x.papel, r.ordem = toInteger(x.ordem)
+RETURN count(DISTINCT a) AS n
 ```
+
+O `MERGE` impede que o mesmo artista seja ligado duas vezes à mesma música. Antes de gravar, a API confere se todos os artistas, produtores e o álbum informados existem; se algum não existir, a transação inteira é desfeita e os dados anteriores ficam como estavam.
 
 </details>
 
@@ -445,24 +450,25 @@ O índice `catalogo_busca` cobre `Musica.titulo`, `Artista.nome` e `Album.titulo
 
 | Código | Regra | Onde é garantida |
 |---|---|---|
-| **RN01** | A reprodução só é contabilizada a partir de 30 segundos ouvidos | Player (soma só o tempo tocado) e API (descarta eventos abaixo do mínimo); restrição `ouviu_id` para reenvios |
+| **RN01** | A reprodução só é contabilizada a partir de 30 segundos ouvidos (10 s no modo de apresentação) | Player (soma só o tempo tocado) e API (descarta eventos abaixo do mínimo); restrição `ouviu_id` para reenvios |
 | **RN02** | A mesma música não aparece duas vezes na playlist | Consulta Q3 (bloqueio da playlist) e restrição `contemfaixachave` |
 | **RN03** | Conteúdo explícito oculto para menores de 18 anos | Filtro por idade em todas as consultas que listam músicas; bloqueio do áudio e do registro de reprodução |
-| **RN04** | Só dono e colaboradores alteram a playlist; só o dono gerencia colaboradores | Relacionamentos `CRIOU` e `COLABORA_EM` verificados na Q3 e nas rotas de playlist |
+| **RN04** | Só dono e colaboradores adicionam e removem músicas da playlist; só o dono reordena e gerencia colaboradores | Relacionamentos `CRIOU` e `COLABORA_EM` verificados na Q3 e nas rotas de playlist |
 | **RN05** | Toda música tem ao menos um artista e duração maior que zero | Verificação na mesma transação de gravação |
 
 <details>
 <summary><b>RN01 · Tempo mínimo e idempotência</b> — <code>api/src/reproducao/</code></summary>
 
 ```ts
-if (dto.segundos < MINIMO_SEGUNDOS) return { status: 'descartado', motivo: `Ouvida por ${dto.segundos}s (mínimo ${MINIMO_SEGUNDOS}s).` };
+const minimo = config.minimoSegundos;
+if (dto.segundos < minimo) return { status: 'descartado', motivo: `Ouvida por ${dto.segundos}s (mínimo ${minimo}s).` };
 ```
 
 ```cypher
 MATCH ()-[o:OUVIU {id: $eventoId}]->() RETURN o.id AS id
 ```
 
-Eventos com menos de 30 segundos são descartados. Um evento reenviado com o mesmo `eventoId` não é contado de novo.
+Eventos abaixo do tempo mínimo (30 s; 10 s no modo de apresentação) são descartados, inclusive nas prévias. Avançar a barra não soma tempo ouvido. Um evento reenviado com o mesmo `eventoId` não é contado de novo.
 
 </details>
 
@@ -586,6 +592,14 @@ cd EKKO-MUSIC---BANCO-DE-DADOS
 ./iniciar.sh
 ```
 
+**Modo de apresentação (reprodução conta a partir de 10 s)**
+
+```powershell
+.\iniciar.bat apresentacao
+```
+
+Para voltar ao modo oficial (30 s), rode de novo sem o argumento: `.\iniciar.bat`. No Linux, macOS ou WSL: `./iniciar.sh apresentacao` e `./iniciar.sh`. O modo ativo aparece no terminal e em `http://localhost:8080/api/config`; nenhum dado é apagado na troca.
+
 A primeira execução baixa as imagens e instala as dependências (de 3 a 8 minutos). Ao final, o terminal exibe os endereços e o navegador é aberto automaticamente. O catálogo de músicas é importado em segundo plano logo após a inicialização.
 
 ### Endereços
@@ -632,7 +646,9 @@ Cada aba do navegador mantém a própria sessão, o que permite usar dois perfis
 
 Os arquivos colocados em `musicas-locais/` são importados automaticamente na inicialização: título, artista, álbum, gênero, capa e letra são lidos das tags do arquivo. Essa pasta não é versionada.
 
-As prévias de 30 segundos são identificadas na interface e não entram no histórico nem nas estatísticas.
+As prévias de 30 segundos são identificadas na interface e entram no histórico e nas estatísticas quando atingem o tempo mínimo de reprodução.
+
+**Mini-clipes.** No painel “Tocando agora”, cada música ganha um visual em movimento. Se o administrador enviou um vídeo curto (MP4 ou WEBM, até 20 MB) em **Administração → Músicas → Editar**, ele toca em loop, sem som, acompanhando o player. Sem vídeo, a capa é animada no ritmo da música. O vídeo fica no volume de mídia e o nó `Musica` recebe a propriedade `canvas`, sem migração de esquema. Use apenas vídeos próprios ou com licença livre; os vídeos do Spotify (Canvas) não têm API pública e não são usados.
 
 ---
 
@@ -641,9 +657,11 @@ As prévias de 30 segundos são identificadas na interface e não entram no hist
 | Teste | Comando | O que verifica |
 |---|---|---|
 | Validação ponta a ponta | `testes\validar.bat` | Autenticação, permissões, índices, regras de negócio, concorrência na playlist (20 inclusões simultâneas) e planos de execução das consultas críticas, contra o banco real |
-| Carga | `testes\carga.bat` | Tempo de resposta (p95) com 50 usuários virtuais, usando k6 |
+| Base de teste | `testes\gerar-carga.bat` | Cria exatamente 1.000 usuários e 100.000 reproduções e confere os totais gravados no Neo4j |
+| Carga | `testes\carga.bat` | Tempo de resposta (p95) com 50 usuários virtuais por 10 minutos, usando k6: histórico e detalhe da música até 2 s, recomendação até 3 s |
+| Vazão de registro | `testes\vazao.bat` | Reproduções registradas por segundo com 50 envios simultâneos e conferência no Neo4j (OUVIU, ESCUTA e estatísticas por artista) |
 
-Para o teste de carga, gere antes a massa de dados em **Administração → Dados de teste** (1.000 usuários e 100.000 reproduções).
+Ordem recomendada: `testes\gerar-carga.bat`, depois `testes\carga.bat` e por fim `testes\vazao.bat`. Para testar o recálculo dos contadores durante os registros, no PowerShell: `$env:RECALCULAR=1; .\testes\vazao.bat` (depois, `Remove-Item Env:RECALCULAR`). A base de teste também pode ser gerada em **Administração → Dados de teste**.
 
 ---
 

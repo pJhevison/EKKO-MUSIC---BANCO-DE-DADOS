@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { Pencil, Plus, Trash2, Search, Upload, X, Check } from 'lucide-react';
-import { api, numero, tempo } from '../../lib/api';
+import { Pencil, Plus, Trash2, Search, Upload, X, Check, Film } from 'lucide-react';
+import { api, numero, tempo, urlCanvas } from '../../lib/api';
 import { useAviso, useConfirmar, useDados } from '../../lib/contextos';
 import { Cabecalho, Capa, CapaMusica, Carregando, Erro, Modal, Paginacao, SeloExplicito, SeloPrevia } from '../../componentes/base';
 
@@ -30,6 +30,34 @@ function CampoCapa({ valor, mudar }: { valor: string; mudar: (v: string) => void
       <Capa src={valor || null} tamanho={64} />
       <input value={valor} onChange={(e) => mudar(e.target.value)} placeholder="URL da imagem ou envie um arquivo" aria-label="Endereço da capa" />
       <label className="botao botao-fantasma botao-pequeno">{enviando ? 'Enviando...' : <><Upload size={14} /> Enviar</>}<input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => enviar(e.target.files?.[0])} /></label>
+    </div>
+  );
+}
+
+function CampoCanvas({ musicaId, canvas, mudou }: { musicaId: string; canvas?: string | null; mudou: (c: string | null) => void }) {
+  const avisar = useAviso();
+  const [enviando, setEnviando] = useState(false);
+  const enviar = async (f?: File) => {
+    if (!f) return;
+    if (f.size > 20 * 1024 * 1024) return avisar('O vídeo deve ter no máximo 20 MB.', 'erro');
+    const form = new FormData(); form.append('arquivo', f);
+    setEnviando(true);
+    try { const r = await api<{ canvas: string }>(`/admin/musicas/${musicaId}/canvas`, { form }); mudou(r.canvas); avisar('Mini-clipe enviado'); }
+    catch (e: any) { avisar(e.message, 'erro'); } finally { setEnviando(false); }
+  };
+  const remover = async () => {
+    try { await api(`/admin/musicas/${musicaId}/canvas`, { metodo: 'DELETE' }); mudou(null); avisar('Mini-clipe removido'); } catch (e: any) { avisar(e.message, 'erro'); }
+  };
+  return (
+    <div className="campo-canvas">
+      {canvas ? <video src={urlCanvas(musicaId, canvas)} muted loop autoPlay playsInline aria-label="Prévia do mini-clipe" /> : <div className="campo-canvas-vazio"><Film size={20} /></div>}
+      <div className="campo-canvas-textos">
+        <p className="texto-suave pequeno">Vídeo curto em loop, sem som, exibido no painel “Tocando agora” (MP4 ou WEBM, até 20 MB, de preferência vertical e com 3 a 8 segundos). Use apenas vídeo próprio ou com licença livre. Sem vídeo, o painel anima a capa.</p>
+        <div className="linha-botoes">
+          <label className="botao botao-fantasma botao-pequeno">{enviando ? 'Enviando...' : <><Upload size={14} /> {canvas ? 'Trocar vídeo' : 'Enviar vídeo'}</>}<input type="file" accept="video/mp4,video/webm" hidden disabled={enviando} onChange={(e) => { enviar(e.target.files?.[0]); e.target.value = ''; }} /></label>
+          {canvas && <button type="button" className="botao botao-fantasma botao-pequeno perigo" onClick={remover}><X size={14} /> Remover</button>}
+        </div>
+      </div>
     </div>
   );
 }
@@ -82,7 +110,7 @@ export function AdminMusicas() {
 
 type TipoValor = 'texto' | 'numero' | 'booleano' | 'lista';
 const tipoDe = (v: any): TipoValor => (Array.isArray(v) ? 'lista' : typeof v === 'number' ? 'numero' : typeof v === 'boolean' ? 'booleano' : 'texto');
-const RESERVADAS = new Set(['id', 'titulo', 'duracaoSeg', 'explicito', 'idioma', 'audioUrl', 'letra', 'criadoEm', 'atualizadoEm', 'capaUrl', 'fonte', 'fonteId', 'previa', 'licenca', 'linkOriginal', 'origem', 'importadaPor']);
+const RESERVADAS = new Set(['id', 'titulo', 'duracaoSeg', 'explicito', 'idioma', 'audioUrl', 'letra', 'criadoEm', 'atualizadoEm', 'capaUrl', 'fonte', 'fonteId', 'previa', 'licenca', 'linkOriginal', 'origem', 'importadaPor', 'canvas']);
 
 function EditorMusica({ id, fechar, salvo }: { id: string | null; fechar: () => void; salvo: () => void }) {
   const avisar = useAviso();
@@ -208,6 +236,9 @@ function EditorMusica({ id, fechar, salvo }: { id: string | null; fechar: () => 
             <input value={d.audioUrl} onChange={(e) => setD({ ...d, audioUrl: e.target.value })} placeholder="URL de um MP3 autorizado (para enviar arquivo, use Importar músicas)" disabled={original?.fonte === 'deezer' || original?.fonte === 'audius' || original?.fonte === 'local'} />
             {original?.fonte && original.fonte !== 'url' && <small className="texto-suave">Áudio de origem {original.fonte}: {original.licenca}</small>}
           </label>
+          <label>Mini-clipe</label>
+          {id ? <CampoCanvas musicaId={id} canvas={original?.canvas} mudou={(c) => setOriginal({ ...original, canvas: c })} />
+            : <p className="texto-suave pequeno">Salve a música primeiro para enviar um mini-clipe.</p>}
           <label>Letra<textarea rows={6} value={d.letra} onChange={(e) => setD({ ...d, letra: e.target.value })} placeholder="Cole aqui a letra, se tiver autorização para exibi-la" /></label>
 
           <fieldset>

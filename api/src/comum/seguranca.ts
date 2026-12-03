@@ -38,13 +38,12 @@ export class GuardaAutenticacao implements CanActivate {
       throw new UnauthorizedException('Sua sessão expirou. Entre novamente.');
     }
 
+    const r = await this.db.lerSemRegistro('MATCH (u:Usuario {id: $id}) RETURN u.perfil AS perfil', { id: req.usuario.sub });
+    const perfil = r[0]?.perfil as Perfil | undefined;
+    if (!perfil) throw new UnauthorizedException('Esta conta não existe mais. Entre com outra conta.');
+
     const perfis = this.reflector.getAllAndOverride<Perfil[]>(PERFIS, alvo);
-    if (perfis?.length) {
-      const r = await this.db.ler('Verificar perfil', 'MATCH (u:Usuario {id: $id}) RETURN u.perfil AS perfil', { id: req.usuario.sub });
-      const perfil = r[0]?.perfil as Perfil | undefined;
-      if (!perfil) throw new UnauthorizedException('Usuário não encontrado.');
-      if (!perfis.includes(perfil)) throw new ForbiddenException('Você não tem permissão para acessar este recurso.');
-    }
+    if (perfis?.length && !perfis.includes(perfil)) throw new ForbiddenException('Você não tem permissão para acessar este recurso.');
     return true;
   }
 }

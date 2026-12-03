@@ -11,6 +11,7 @@ LIMIT $limite;
 
 MATCH (u:Usuario {id: $usuarioId}), (x:Musica {id: $musicaId})
 WITH u, x, duration.between(u.dataNascimento, date({timezone: 'America/Manaus'})).years >= 18 AS maior
+WHERE (maior OR coalesce(x.explicito, false) = false)
 MATCH (x)<-[:ESCUTA]-(outro:Usuario)-[e:ESCUTA]->(rec:Musica)
 WHERE outro <> u AND rec <> x
   AND NOT EXISTS { (u)-[:ESCUTA]->(rec) }

@@ -4,12 +4,12 @@ import {
   Home, Search, Compass, Library, Heart, History, Plus, Shield, LogOut, UserRound, HelpCircle, Play, Pause, SkipBack, SkipForward,
   Shuffle, Repeat, Repeat1, Volume2, VolumeX, Volume1, ListMusic, Disc3, DatabaseZap, X, ChevronUp, ChevronDown, Trash2, Loader2, ExternalLink,
 } from 'lucide-react';
-import { api, capaDe, dataHora, tempo } from '../lib/api';
+import { api, capaDe, dataHora, tempo, urlCanvas } from '../lib/api';
 import { useAuth, useAviso, useBiblioteca } from '../lib/contextos';
 import { usePlayer } from '../lib/player';
 import { Capa, CapaMusica, LinksArtistas, SeloExplicito, SeloPrevia } from './base';
 import { BotaoCurtir, MenuFaixa } from './faixas';
-import { Disco, Espectro, Marca, MotorDeEnergia } from './visual';
+import { CanvasTocando, Espectro, Marca, MotorDeEnergia, PreviaLetra } from './visual';
 
 type Painel = 'tocando' | 'fila' | 'banco' | null;
 
@@ -181,27 +181,28 @@ function PainelTocando({ fechar }: { fechar: () => void }) {
     if (!m) return;
     api(`/musicas/${m.id}`).then(setDetalhe).catch(() => undefined);
   }, [m?.id]);
-  if (!m) return <div className="painel-rolagem"><CabecalhoPainel titulo="Tocando agora" fechar={fechar} /><p className="texto-suave painel-vazio">Nada tocando no momento. Escolha uma música para ver o disco, a letra e o contador da regra dos 30 segundos.</p></div>;
-  const progressoMinimo = Math.min(1, p.ouvido / 30);
+  if (!m) return <div className="painel-rolagem"><CabecalhoPainel titulo="Tocando agora" fechar={fechar} /><p className="texto-suave painel-vazio">Nada tocando no momento. Escolha uma música para ver o mini-clipe, a letra e o contador do tempo mínimo de reprodução.</p></div>;
+  const progressoMinimo = Math.min(1, p.ouvido / p.minimo);
   const r = p.ultimoRegistro;
   const musica = detalhe?.musica;
   return (
     <div className="painel-rolagem">
       <CabecalhoPainel titulo="Tocando agora" fechar={fechar} />
-      <Disco capa={capaDe(m)} tocando={p.tocando} />
-      <h3 className="tocando-titulo"><Link to={`/musica/${m.id}`}>{m.titulo}</Link></h3>
-      <p className="texto-suave"><LinksArtistas m={m} /></p>
+      <CanvasTocando capa={capaDe(m)} tocando={p.tocando} video={musica?.id === m.id && musica.canvas ? urlCanvas(m.id, musica.canvas) : null}>
+        <h3 className="tocando-titulo"><Link to={`/musica/${m.id}`}>{m.titulo}</Link></h3>
+        <p><LinksArtistas m={m} /></p>
+      </CanvasTocando>
+      {musica?.id === m.id && musica.letra && <PreviaLetra key={musica.id} letra={musica.letra} />}
 
-      <section className="bloco-tempo" aria-label="Regra dos 30 segundos">
+      <section className="bloco-tempo" aria-label={`Regra dos ${p.minimo} segundos`}>
         <div className="tempo-topo">
           <strong>Tempo ouvido nesta reprodução</strong>
           <span>{tempo(p.ouvido)}</span>
         </div>
         <div className="tempo-barra"><span style={{ width: `${progressoMinimo * 100}%` }} /></div>
         <p className="texto-suave pequeno">
-          {m.previa ? 'Prévias de 30 s não entram no histórico.'
-            : progressoMinimo >= 1 ? 'Já passou de 30 s: ao terminar ou trocar de faixa, a reprodução entra no histórico e nas estatísticas.'
-            : 'A reprodução só conta a partir de 30 s ouvidos. Avançar a barra não soma tempo.'}
+          {progressoMinimo >= 1 ? `Já passou de ${p.minimo} s: ao terminar ou trocar de faixa, a reprodução entra no histórico e nas estatísticas.`
+            : `A reprodução só conta a partir de ${p.minimo} s ouvidos${m.previa ? ', inclusive nas prévias' : ''}. Avançar a barra não soma tempo.`}
         </p>
         {r && (
           <p className={`registro registro-${r.status}`}>
@@ -223,7 +224,7 @@ function PainelTocando({ fechar }: { fechar: () => void }) {
             </p>
           )}
           {detalhe.tags?.length > 0 && <div className="chips">{detalhe.tags.map((t: string) => <Link key={t} className="chip" to={`/genero/${encodeURIComponent(t)}`}>{t}</Link>)}</div>}
-          {musica.letra ? <><h4>Letra</h4><pre className="letra">{musica.letra}</pre></> : <p className="texto-suave pequeno">Letra não cadastrada para esta faixa.</p>}
+          {!musica.letra && <p className="texto-suave pequeno">Letra não cadastrada para esta faixa.</p>}
         </section>
       )}
     </div>

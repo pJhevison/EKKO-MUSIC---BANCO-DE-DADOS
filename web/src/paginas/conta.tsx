@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, numero } from '../lib/api';
 import { useAuth, useAviso } from '../lib/contextos';
+import { usePlayer } from '../lib/player';
 import { Cabecalho, Capa, Vazio } from '../componentes/base';
 
 export function Perfil() {
@@ -64,11 +65,11 @@ export function Perfil() {
   );
 }
 
-const PERGUNTAS: [string, string][] = [
+const perguntas = (minimo: number): [string, string][] => [
   ['Como toco uma música?', 'Clique no botão de play que aparece sobre a capa, dê dois cliques na linha da música ou selecione a linha e pressione Enter. A barra de espaço pausa e retoma.'],
-  ['Por que uma música não apareceu no meu histórico?', 'Uma reprodução só é contabilizada quando a música é ouvida por pelo menos 30 segundos. Avançar a barra não soma tempo. O painel “Tocando agora” mostra quanto tempo já contou.'],
-  ['O que é uma prévia?', 'Faixas marcadas como “Prévia” vêm da Deezer, que libera só 30 segundos para aplicativos externos. Elas não entram no histórico. As faixas completas vêm do Audius ou de arquivos enviados pela equipe.'],
-  ['Como funciona uma playlist colaborativa?', 'O dono convida pessoas pelo e-mail. Colaboradores podem adicionar e remover músicas. Só o dono pode renomear, excluir e gerenciar colaboradores. A mesma música nunca entra duas vezes.'],
+  ['Por que uma música não apareceu no meu histórico?', `Uma reprodução só é contabilizada quando a música é ouvida por pelo menos ${minimo} segundos. Avançar a barra não soma tempo. O painel “Tocando agora” mostra quanto tempo já contou.`],
+  ['O que é uma prévia?', `Faixas marcadas como “Prévia” vêm da Deezer, que libera só 30 segundos para aplicativos externos. Elas entram no histórico quando atingem o tempo mínimo de ${minimo} segundos. As faixas completas vêm do Audius ou de arquivos enviados pela equipe.`],
+  ['Como funciona uma playlist colaborativa?', 'O dono convida pessoas pelo e-mail. Colaboradores podem adicionar e remover músicas. Só o dono pode reordenar, renomear, excluir e gerenciar colaboradores. A mesma música nunca entra duas vezes.'],
   ['Por que algumas músicas não aparecem para mim?', 'Músicas com conteúdo explícito ficam ocultas para perfis com menos de 18 anos, em todas as telas: busca, playlists, recomendações e histórico.'],
   ['Como são feitas as recomendações?', 'O EKKO guarda quem ouviu o quê como ligações em um grafo (Neo4j). Para recomendar, ele parte das músicas que você ouve, chega a outras pessoas que ouviram as mesmas músicas e volta ao que elas também ouvem. Veja o desenho em Descobrir, “Sua constelação”.'],
   ['O que é o “Banco ao vivo”?', 'É o botão com o ícone de banco de dados no player. Ele mostra cada consulta Cypher que suas ações disparam no Neo4j, com tempo de execução e parâmetros.'],
@@ -76,11 +77,12 @@ const PERGUNTAS: [string, string][] = [
 ];
 
 export function Ajuda() {
+  const { minimo } = usePlayer();
   return (
     <div className="pagina pagina-estreita">
       <Cabecalho titulo="Ajuda" subtitulo="Respostas rápidas sobre o EKKO Music." />
       <div className="perguntas">
-        {PERGUNTAS.map(([p, r]) => <details key={p} className="pergunta"><summary>{p}</summary><p>{r}</p></details>)}
+        {perguntas(minimo).map(([p, r]) => <details key={p} className="pergunta"><summary>{p}</summary><p>{r}</p></details>)}
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -e
 cd "$(dirname "$0")"
+if [ "$1" = "apresentacao" ]; then export EKKO_MINIMO_SEGUNDOS=10; modo=apresentacao; else export EKKO_MINIMO_SEGUNDOS=30; modo=oficial; fi
+echo "Modo: $modo - uma reprodução conta a partir de ${EKKO_MINIMO_SEGUNDOS} s ouvidos."
 docker info > /dev/null 2>&1 || { echo "[ERRO] Docker não está em execução."; exit 1; }
 echo "[1/3] Preparando os contêineres..."
 docker compose up -d --build

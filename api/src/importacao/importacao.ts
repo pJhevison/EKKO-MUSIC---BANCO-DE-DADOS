@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, Controller, ForbiddenException, Get, Module, Post, Query, UploadedFile, UseInterceptors,
+  BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, Module, NotFoundException, Param, Post, Query, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { IsArray, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
@@ -12,6 +12,7 @@ import { novoId } from '../comum/util';
 import { config } from '../config';
 import { CatalogoModule } from '../catalogo/catalogo';
 import { ImportacaoService, EXTENSOES_AUDIO } from './importacao.service';
+import * as QC from '../catalogo/consultas';
 
 class ImportarDto {
   @IsIn(['audius', 'deezer']) fonte: 'audius' | 'deezer';
@@ -38,6 +39,19 @@ function assinaturaValida(arquivo: string, tipo: 'audio' | 'imagem') {
     || ascii === 'OggS' || ascii === 'fLaC' || ascii === 'RIFF'
     || b.subarray(4, 8).toString('latin1') === 'ftyp';
 }
+
+function videoValido(arquivo: string) {
+  const fd = fs.openSync(arquivo, 'r');
+  const b = Buffer.alloc(12);
+  fs.readSync(fd, b, 0, 12, 0);
+  fs.closeSync(fd);
+  return b.subarray(4, 8).toString('latin1') === 'ftyp' || b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+}
+
+const pastaCanvas = () => path.join(config.pastaMidia, 'canvas');
+const apagarCanvas = (arquivo?: string | null) => {
+  if (arquivo && /^[\w.-]+\.(mp4|webm)$/i.test(arquivo)) fs.rmSync(path.join(pastaCanvas(), arquivo), { force: true });
+};
 
 const armazenamento = (sub: string) => diskStorage({
   destination: (_req, _f, cb) => { const d = path.join(config.pastaMidia, sub); fs.mkdirSync(d, { recursive: true }); cb(null, d); },
@@ -107,6 +121,30 @@ export class ImportacaoController {
     if (!arquivo) throw new BadRequestException('Selecione uma imagem.');
     if (!assinaturaValida(arquivo.path, 'imagem')) { fs.unlinkSync(arquivo.path); throw new BadRequestException('O arquivo não é uma imagem válida.'); }
     return { url: `/api/midia/capas/${arquivo.filename}` };
+  }
+
+  @Post('admin/musicas/:id/canvas') @Perfis('ADMIN')
+  @UseInterceptors(FileInterceptor('arquivo', {
+    storage: armazenamento('canvas'),
+    limits: { fileSize: 20 * 1024 * 1024, files: 1 },
+    fileFilter: (_req, f, cb) => cb(/\.(mp4|webm)$/i.test(f.originalname) ? null : new BadRequestException('Envie um vídeo MP4 ou WEBM.'), true),
+  }))
+  async enviarCanvas(@Param('id') id: string, @UploadedFile() arquivo: Express.Multer.File) {
+    if (!arquivo) throw new BadRequestException('Selecione um vídeo.');
+    if (!videoValido(arquivo.path)) { fs.rmSync(arquivo.path, { force: true }); throw new BadRequestException('O arquivo não parece ser um vídeo MP4 ou WEBM válido.'); }
+    try {
+      const [r] = await this.db.escrever('Definir mini-clipe da música', QC.DEFINIR_CANVAS, { musicaId: id, arquivo: arquivo.filename });
+      if (!r) throw new NotFoundException('Música não encontrada.');
+      if (r.anterior !== arquivo.filename) apagarCanvas(r.anterior);
+      return { canvas: arquivo.filename };
+    } catch (e) { fs.rmSync(arquivo.path, { force: true }); throw e; }
+  }
+
+  @Delete('admin/musicas/:id/canvas') @Perfis('ADMIN') @HttpCode(204)
+  async removerCanvas(@Param('id') id: string) {
+    const [r] = await this.db.escrever('Remover mini-clipe da música', QC.REMOVER_CANVAS, { musicaId: id });
+    if (!r) throw new NotFoundException('Música não encontrada.');
+    apagarCanvas(r.anterior);
   }
 
   private async exigirMaior(usuarioId: string) {

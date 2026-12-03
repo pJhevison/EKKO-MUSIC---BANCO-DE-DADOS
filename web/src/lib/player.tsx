@@ -10,7 +10,7 @@ interface Player {
   fila: Musica[]; indice: number; atual: Musica | null;
   tocando: boolean; carregando: boolean; erro: string | null;
   tempo: number; duracao: number; volume: number; mudo: boolean;
-  aleatorio: boolean; repetir: Repetir; ouvido: number; ultimoRegistro: UltimoRegistro | null;
+  aleatorio: boolean; repetir: Repetir; ouvido: number; minimo: number; ultimoRegistro: UltimoRegistro | null;
   tocarLista: (musicas: Musica[], inicio?: number) => void;
   tocar: (m: Musica) => void;
   alternar: () => void;
@@ -62,6 +62,7 @@ export function ProvedorPlayer({ children }: { children: ReactNode }) {
   const [aleatorio, setAleatorio] = useState(false);
   const [repetir, setRepetir] = useState<Repetir>('nao');
   const [ouvido, setOuvido] = useState(0);
+  const [minimo, setMinimo] = useState(30);
   const [ultimoRegistro, setUltimoRegistro] = useState<UltimoRegistro | null>(null);
   const [carga, setCarga] = useState(0);
   const recarregar = () => setCarga((c) => c + 1);
@@ -76,6 +77,12 @@ export function ProvedorPlayer({ children }: { children: ReactNode }) {
   const tentouRecarregar = useRef(false);
 
   const atual = indice >= 0 ? fila[indice] ?? null : null;
+
+  useEffect(() => {
+    api<{ minimoSegundos: number }>('/config')
+      .then((c) => { if (Number.isFinite(c?.minimoSegundos) && c.minimoSegundos > 0) setMinimo(c.minimoSegundos); })
+      .catch(() => undefined);
+  }, []);
 
   const enviar = useCallback(async (ev: EventoPendente, titulo?: string) => {
     try {
@@ -108,7 +115,7 @@ export function ProvedorPlayer({ children }: { children: ReactNode }) {
   }, [usuario, reenviarPendentes]);
 
   const finalizarEscuta = useCallback((m: Musica | null) => {
-    const segundos = Math.floor(ouvidoRef.current);
+    const segundos = Math.floor(ouvidoRef.current + 1e-6);
     ouvidoRef.current = 0; setOuvido(0);
     if (!m || segundos <= 0) return;
     const ev: EventoPendente = { eventoId: uuid(), musicaId: m.id, segundos, tentativas: 0 };
@@ -148,7 +155,7 @@ export function ProvedorPlayer({ children }: { children: ReactNode }) {
     const aoTempo = () => {
       const t = audio.currentTime;
       const delta = t - ultimoTempoRef.current;
-      if (!buscandoRef.current && !audio.paused && delta > 0 && delta < 1.5) {
+      if (!buscandoRef.current && (!audio.paused || audio.ended) && delta > 0 && delta < 1.5) {
         ouvidoRef.current += delta;
         setOuvido(ouvidoRef.current);
       }
@@ -158,6 +165,13 @@ export function ProvedorPlayer({ children }: { children: ReactNode }) {
     const aoBuscar = () => { buscandoRef.current = true; };
     const aoBuscou = () => { buscandoRef.current = false; ultimoTempoRef.current = audio.currentTime; };
     const aoTerminar = () => {
+      const fim = Number.isFinite(audio.duration) ? audio.duration : audio.currentTime;
+      const resto = fim - ultimoTempoRef.current;
+      if (!buscandoRef.current && resto > 0 && resto < 1.5) {
+        ouvidoRef.current += resto;
+        setOuvido(ouvidoRef.current);
+      }
+      ultimoTempoRef.current = fim;
       if (estado.current.repetir === 'uma') {
         finalizarEscuta(atualRef.current);
         audio.currentTime = 0; ultimoTempoRef.current = 0; audio.play();
@@ -242,7 +256,7 @@ export function ProvedorPlayer({ children }: { children: ReactNode }) {
   }, [atual, alternar, irPara]);
 
   const valor = useMemo<Player>(() => ({
-    fila, indice, atual, tocando, carregando, erro, tempo, duracao, volume, mudo, aleatorio, repetir, ouvido, ultimoRegistro,
+    fila, indice, atual, tocando, carregando, erro, tempo, duracao, volume, mudo, aleatorio, repetir, ouvido, minimo, ultimoRegistro,
     tocarLista: (musicas, inicio = 0) => {
       if (!musicas.length) return;
       prepararAudioContext();
@@ -314,7 +328,7 @@ export function ProvedorPlayer({ children }: { children: ReactNode }) {
     pularPara: (k) => { prepararAudioContext(); irPara(k); },
     limparFila: () => { const { fila: f, indice: i } = estado.current; if (i >= 0) { setFila([f[i]]); setIndice(0); } else setFila([]); },
     analisador: () => audioCtx.current?.analisador ?? null,
-  }), [fila, indice, atual, tocando, carregando, erro, tempo, duracao, volume, mudo, aleatorio, repetir, ouvido, ultimoRegistro,
+  }), [fila, indice, atual, tocando, carregando, erro, tempo, duracao, volume, mudo, aleatorio, repetir, ouvido, minimo, ultimoRegistro,
     alternar, irPara, finalizarEscuta, prepararAudioContext, avisar]);
 
   return <PlayerCtx.Provider value={valor}>{children}</PlayerCtx.Provider>;

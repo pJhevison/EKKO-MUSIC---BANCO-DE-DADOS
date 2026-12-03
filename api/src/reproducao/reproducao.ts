@@ -2,11 +2,11 @@ import { Body, Controller, ForbiddenException, Get, HttpCode, Injectable, Module
 import { IsInt, IsString, IsUUID, Max, Min } from 'class-validator';
 import type { Response } from 'express';
 import { Neo4jService, int } from '../neo4j/neo4j.service';
-import { Perfis, UsuarioAtual, UsuarioToken } from '../comum/seguranca';
+import { Perfis, Publico, UsuarioAtual, UsuarioToken } from '../comum/seguranca';
+import { config } from '../config';
 import { limite } from '../comum/util';
 import * as Q from './consultas';
 
-export const MINIMO_SEGUNDOS = 30;
 
 export class EventoReproducaoDto {
   @IsUUID('4', { message: 'eventoId deve ser um UUID gerado pelo player.' }) eventoId: string;
@@ -24,14 +24,15 @@ export class ReproducaoService {
   constructor(private readonly db: Neo4jService) {}
 
   async registrar(usuarioId: string, dto: EventoReproducaoDto): Promise<ResultadoRegistro> {
-    if (dto.segundos < MINIMO_SEGUNDOS) return { status: 'descartado', motivo: `Ouvida por ${dto.segundos}s (mínimo ${MINIMO_SEGUNDOS}s).` };
+    const minimo = config.minimoSegundos;
+    if (dto.segundos < minimo) return { status: 'descartado', motivo: `Ouvida por ${dto.segundos}s (mínimo ${minimo}s).` };
     try {
       return await this.db.transacao(async (tx) => {
         const [m] = await tx.run('Registro de reprodução — bloqueio e leitura', Q.INICIAR_REGISTRO, { usuarioId, musicaId: dto.musicaId });
         if (!m) throw new NotFoundException('Música não encontrada.');
         if (m.explicito && !m.maior) throw new ForbiddenException('Conteúdo explícito indisponível para menores de 18 anos.');
-        if (m.previa) return { status: 'descartado', motivo: 'Prévia de 30 s não conta como reprodução completa.' } as const;
-        if (dto.segundos > m.duracao + 5) return { status: 'descartado', motivo: 'Tempo ouvido maior que a duração da faixa.' } as const;
+        const limiteFaixa = m.previa ? Math.min(m.duracao || 30, 30) : m.duracao;
+        if (dto.segundos > limiteFaixa + 5) return { status: 'descartado', motivo: 'Tempo ouvido maior que a duração da faixa.' } as const;
 
         const ja = await tx.run('Idempotência (restrição ouviu_id)', Q.EVENTO_JA_REGISTRADO, { eventoId: dto.eventoId });
         if (ja.length) return { status: 'duplicado' } as const;
@@ -51,6 +52,11 @@ export class ReproducaoService {
 @Controller()
 export class ReproducaoController {
   constructor(private readonly svc: ReproducaoService, private readonly db: Neo4jService) {}
+
+  @Get('config') @Publico()
+  configuracao() {
+    return { minimoSegundos: config.minimoSegundos, modo: config.minimoSegundos === 30 ? 'oficial' : 'apresentacao' };
+  }
 
   @Post('reproducoes')
   async registrar(@UsuarioAtual() u: UsuarioToken, @Body() dto: EventoReproducaoDto, @Res() res: Response) {

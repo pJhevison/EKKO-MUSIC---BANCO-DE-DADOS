@@ -105,7 +105,7 @@ export class PlaylistsController {
   @Put(':id/ordem') @HttpCode(204)
   async reordenar(@UsuarioAtual() u: UsuarioToken, @Param('id') id: string, @Body() dto: OrdemDto) {
     await this.db.transacao(async (tx) => {
-      if (!(await this.svc.papel(tx, u.sub, id))) throw new ForbiddenException('Somente o dono e os colaboradores podem reorganizar a playlist.');
+      if ((await this.svc.papel(tx, u.sub, id)) !== 'dono') throw new ForbiddenException('Somente o dono pode reorganizar a ordem da playlist.');
       await tx.run('Reordenar faixas', Q.REORDENAR_FAIXAS, { playlistId: id, musicaIds: dto.musicaIds });
     });
   }

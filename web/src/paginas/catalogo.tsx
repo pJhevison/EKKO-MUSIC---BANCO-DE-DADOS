@@ -93,7 +93,7 @@ export function PaginaAlbum() {
 }
 
 const CAMPOS_FIXOS = new Set(['id', 'titulo', 'duracaoSeg', 'explicito', 'idioma', 'audioUrl', 'letra', 'criadoEm', 'atualizadoEm', 'capaUrl',
-  'fonte', 'fonteId', 'previa', 'licenca', 'linkOriginal', 'origem', 'importadaPor']);
+  'fonte', 'fonteId', 'previa', 'licenca', 'linkOriginal', 'origem', 'importadaPor', 'canvas']);
 const NOMES_CAMPOS: Record<string, string> = { bpm: 'BPM', tom: 'Tom', versao: 'Versão', gravacao: 'Gravação', isrc: 'ISRC', dataLancamento: 'Lançamento', ano: 'Ano', formato: 'Formato' };
 
 export function PaginaMusica() {

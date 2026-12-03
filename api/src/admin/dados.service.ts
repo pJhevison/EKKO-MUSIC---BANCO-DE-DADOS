@@ -31,7 +31,7 @@ export class DadosService {
     const progresso = (s: string) => { this.tarefa.progresso = s; };
     try {
       this.tarefa.resultado = await fn(progresso);
-      this.tarefa.progresso = 'Concluído';
+      this.tarefa.progresso = this.tarefa.resultado?.resumo ?? 'Concluído';
     } catch (e: any) {
       this.tarefa.erro = e.message; this.tarefa.progresso = 'Falhou';
       log.error(`${nome}: ${e.message}`);
@@ -49,36 +49,55 @@ export class DadosService {
   contagens() { return this.db.ler('Contar dados marcados', Q.CONTAR_MARCADOS).then((r) => r[0]); }
 
   async recalcular(p: (s: string) => void = () => undefined) {
-    p('Recalculando ESCUTA...');
-    await this.db.autoCommit('Recalcular — apagar ESCUTA', Q.RECALCULO.apagarEscuta);
-    await this.db.autoCommit('Recalcular — recriar ESCUTA', Q.RECALCULO.recriarEscuta);
-    p('Recalculando EstatisticaDiaria...');
-    await this.db.autoCommit('Recalcular — apagar estatísticas', Q.RECALCULO.apagarEstatisticas);
-    await this.db.autoCommit('Recalcular — recriar estatísticas', Q.RECALCULO.recriarEstatisticas);
+    p('Recalculando ESCUTA (usuário por usuário, com bloqueio)...');
+    await this.db.autoCommit('Recalcular — ESCUTA a partir de OUVIU', Q.RECALCULO.escuta);
+    p('Recalculando EstatisticaDiaria (artista por artista, com bloqueio)...');
+    await this.db.autoCommit('Recalcular — estatísticas a partir de OUVIU', Q.RECALCULO.estatisticas);
+    await this.db.autoCommit('Recalcular — estatísticas sem artista', Q.RECALCULO.estatisticasOrfas);
   }
 
   async musicasCompletas(): Promise<MusicaBase[]> {
     return this.db.ler('Músicas completas', Q.MUSICAS_COMPLETAS);
   }
 
-  private gerarEventos(usuarios: { id: string; maior: boolean }[], musicas: MusicaBase[], porUsuario: [number, number], origem: string, totalMax?: number) {
+  private gerarEventos(usuarios: { id: string; maior: boolean }[], musicas: MusicaBase[], porUsuario: [number, number], origem: string, total?: number) {
     const porTag = new Map<string, MusicaBase[]>();
     for (const m of musicas) for (const t of m.tags) { if (!porTag.has(t)) porTag.set(t, []); porTag.get(t)!.push(m); }
     const tagsBoas = [...porTag.entries()].filter(([, ms]) => ms.length >= 2).map(([t]) => t);
-    const eventos: any[] = [];
-    for (const u of usuarios) {
-      const permitidas = u.maior ? musicas : musicas.filter((m) => !m.explicito);
-      if (!permitidas.length) continue;
-      const favoritas = tagsBoas.length ? [sortear(tagsBoas), sortear(tagsBoas)] : [];
-      const preferidas = permitidas.filter((m) => m.tags.some((t) => favoritas.includes(t)));
-      const n = porUsuario[0] + Math.floor(Math.random() * (porUsuario[1] - porUsuario[0] + 1));
-      for (let i = 0; i < n; i++) {
-        const m = preferidas.length && Math.random() < 0.75 ? sortear(preferidas) : sortear(permitidas);
-        const segundos = 30 + Math.floor(Math.random() * Math.max(1, m.duracao - 30));
-        eventos.push({ id: randomUUID(), u: u.id, m: m.id, em: emRecente(30), s: segundos });
-        if (totalMax && eventos.length >= totalMax) return eventos;
+    const minimo = Math.max(30, config.minimoSegundos);
+    const perfis = usuarios
+      .map((u) => {
+        const permitidas = u.maior ? musicas : musicas.filter((m) => !m.explicito);
+        const favoritas = tagsBoas.length ? [sortear(tagsBoas), sortear(tagsBoas)] : [];
+        const preferidas = permitidas.filter((m) => m.tags.some((t) => favoritas.includes(t)));
+        return { id: u.id, permitidas, preferidas };
+      })
+      .filter((x) => x.permitidas.length);
+    if (!perfis.length) return [];
+
+    let cotas: number[];
+    if (total !== undefined) {
+      const base = Math.floor(total / perfis.length);
+      const resto = total - base * perfis.length;
+      cotas = perfis.map((_, i) => base + (i < resto ? 1 : 0));
+      const variacao = Math.min(20, Math.max(0, base - 1));
+      for (let i = 0; i + 1 < cotas.length; i += 2) {
+        const d = Math.floor(Math.random() * (variacao + 1));
+        cotas[i] += d; cotas[i + 1] -= d;
       }
+    } else {
+      cotas = perfis.map(() => porUsuario[0] + Math.floor(Math.random() * (porUsuario[1] - porUsuario[0] + 1)));
     }
+
+    const eventos: any[] = [];
+    perfis.forEach((u, k) => {
+      for (let i = 0; i < cotas[k]; i++) {
+        const m = u.preferidas.length && Math.random() < 0.75 ? sortear(u.preferidas) : sortear(u.permitidas);
+        const maximo = Math.max(minimo, m.duracao);
+        const segundos = minimo + Math.floor(Math.random() * Math.max(1, maximo - minimo));
+        eventos.push({ id: randomUUID(), u: u.id, m: m.id, em: emRecente(30), s: Math.min(segundos, maximo) });
+      }
+    });
     return eventos;
   }
 
@@ -112,17 +131,29 @@ export class DadosService {
     const usuarios = Array.from({ length: nUsuarios }, (_, i) => {
       const idade = 14 + Math.floor(Math.random() * 50);
       const nasc = new Date(Date.now() - idade * 365.25 * 24 * 3600 * 1000).toISOString().slice(0, 10);
-      return { id: randomUUID(), nome: `Carga ${i + 1}`, email: `carga-${base}-${i + 1}@ekko.local`, nascimento: nasc, marcas: { carga: true }, maior: idade >= 18 };
+      return { id: randomUUID(), nome: `Carga ${i + 1}`, email: `carga-${base}-${i + 1}@ekko.local`, nascimento: nasc, marcas: { carga: true, cargaLote: base }, maior: idade >= 18 };
     });
     for (let i = 0; i < usuarios.length; i += 500) {
       await this.db.escrever('Criar usuários da carga', Q.CRIAR_USUARIOS_EM_LOTE, { usuarios: usuarios.slice(i, i + 500).map(({ maior, ...x }) => x), senhaHash });
       p(`Usuários criados: ${Math.min(i + 500, usuarios.length)} de ${usuarios.length}`);
     }
-    const porUsuario = Math.ceil(nEventos / nUsuarios);
-    const eventos = this.gerarEventos(usuarios, musicas, [Math.max(1, porUsuario - 20), porUsuario + 20], 'carga', nEventos);
+    const eventos = this.gerarEventos(usuarios, musicas, [0, 0], 'carga', nEventos);
+    if (eventos.length !== nEventos) throw new BadRequestException(`Não foi possível gerar ${nEventos} reproduções com o catálogo atual.`);
     await this.gravarEventos(eventos, 'carga', p);
     await this.recalcular(p);
-    return { usuarios: nUsuarios, reproducoes: eventos.length };
+    p('Conferindo os totais gravados no Neo4j...');
+    const [c] = await this.db.ler('Conferir carga gravada', Q.CONFERIR_CARGA, { lote: base });
+    const conferido = {
+      lote: base,
+      usuarios: { solicitados: nUsuarios, gravados: c?.usuarios ?? 0 },
+      reproducoes: { solicitadas: nEventos, gravadas: c?.reproducoes ?? 0 },
+      escutaSomada: c?.escutaSomada ?? 0,
+    };
+    const ok = conferido.usuarios.gravados === nUsuarios && conferido.reproducoes.gravadas === nEventos && conferido.escutaSomada === nEventos;
+    const resumo = `Neo4j: ${conferido.usuarios.gravados} de ${nUsuarios} usuários e ${conferido.reproducoes.gravadas} de ${nEventos} reproduções gravados; soma de ESCUTA = ${conferido.escutaSomada}.`;
+    log.log(`Carga ${base}: ${resumo}`);
+    if (!ok) throw new Error(`Totais divergentes. ${resumo}`);
+    return { ...conferido, ok, resumo };
   }
 
   async removerMarcados(marca: 'demo' | 'carga', p: (s: string) => void) {

@@ -67,8 +67,8 @@ LIMIT $limite`;
 
 export const ARTISTAS_POPULARES = `
 MATCH (a:Artista)
-WITH a, COUNT { (a)<-[:INTERPRETADA_POR]-(:Musica)<-[:ESCUTA]-(:Usuario) } AS ouvintes,
-     COUNT { (a)<-[:INTERPRETADA_POR]-(:Musica) } AS musicas
+WITH a, COUNT { MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica)<-[:ESCUTA]-(u:Usuario) WITH DISTINCT m, u RETURN u } AS ouvintes,
+     COUNT { MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica) WITH DISTINCT m RETURN m } AS musicas
 WHERE musicas > 0
 RETURN a {.id, .nome, .imagemUrl, .pais} AS artista, ouvintes, musicas
 ORDER BY ouvintes DESC, musicas DESC, a.nome
@@ -79,6 +79,7 @@ ${DO_USUARIO}
 MATCH (a:Artista {id: $artistaId})
 OPTIONAL MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica)
 WHERE ${visivel()}
+WITH DISTINCT u, a, m
 OPTIONAL MATCH (m)<-[e:ESCUTA]-()
 WITH u, a, m, coalesce(sum(e.total), 0) AS reproducoes
 WITH u, a, ${cartao()} AS c, reproducoes
@@ -86,7 +87,7 @@ ORDER BY reproducoes DESC, c.titulo
 WITH u, a, collect(c {.*, reproducoes: reproducoes}) AS musicas
 RETURN a {.*} AS artista, musicas,
   [(al:Album)-[:LANCADO_POR]->(a) | al {.id, .titulo, .ano, .capaUrl}] AS albuns,
-  COUNT { (a)<-[:INTERPRETADA_POR]-(:Musica)<-[:ESCUTA]-(:Usuario) } AS ouvintes,
+  COUNT { MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica)<-[:ESCUTA]-(x:Usuario) WITH DISTINCT m, x RETURN x } AS ouvintes,
   COUNT { (a)<-[:SEGUE]-(:Usuario) } AS seguidores,
   EXISTS { (u)-[:SEGUE]->(a) } AS seguindo,
   [(a)-[:TEM_ESTATISTICA]->(s:EstatisticaDiaria) WHERE s.data >= date({timezone: 'America/Manaus'}) - duration({days: 29}) | s.reproducoes] AS ultimos30`;
@@ -140,6 +141,23 @@ MATCH (u:Usuario {id: $usuarioId}), (m:Musica {id: $musicaId})
 RETURN m.audioUrl AS audioUrl, m.fonte AS fonte, m.fonteId AS fonteId,
   coalesce(m.explicito, false) AS explicito, ${MAIOR_DE_IDADE} AS maior`;
 
+export const CANVAS_DA_MUSICA = `
+MATCH (u:Usuario {id: $usuarioId}), (m:Musica {id: $musicaId})
+RETURN m.canvas AS canvas, coalesce(m.explicito, false) AS explicito, ${MAIOR_DE_IDADE} AS maior`;
+
+export const DEFINIR_CANVAS = `
+MATCH (m:Musica {id: $musicaId})
+WITH m, m.canvas AS anterior
+SET m.canvas = $arquivo, m.atualizadoEm = datetime({timezone: 'America/Manaus'})
+RETURN anterior`;
+
+export const REMOVER_CANVAS = `
+MATCH (m:Musica {id: $musicaId})
+WITH m, m.canvas AS anterior
+REMOVE m.canvas
+SET m.atualizadoEm = datetime({timezone: 'America/Manaus'})
+RETURN anterior`;
+
 export const LISTAR_MUSICAS_ADMIN = `
 MATCH (m:Musica)
 WHERE $busca = '' OR toLower(m.titulo) CONTAINS toLower($busca)
@@ -165,7 +183,25 @@ RETURN m {.*} AS musica,
   [(m)-[:PRODUZIDA_POR]->(p:Produtor) | {id: p.id, nome: p.nome}] AS produtores,
   [(m)-[:TEM_TAG]->(t:Tag) | t.nome] AS tags`;
 
-export const CONTAR_ARTISTAS_EXISTENTES = `MATCH (a:Artista) WHERE a.id IN $ids RETURN count(a) AS n`;
+export const TRAVAR_ARTISTAS = `
+MATCH (a:Artista) WHERE a.id IN $ids
+WITH a ORDER BY a.id
+SET a._bloqueio = true
+REMOVE a._bloqueio
+RETURN count(DISTINCT a) AS n`;
+
+export const TRAVAR_PRODUTORES = `
+MATCH (p:Produtor) WHERE p.id IN $ids
+WITH p ORDER BY p.id
+SET p._bloqueio = true
+REMOVE p._bloqueio
+RETURN count(DISTINCT p) AS n`;
+
+export const TRAVAR_ALBUM = `
+MATCH (al:Album {id: $albumId})
+SET al._bloqueio = true
+REMOVE al._bloqueio
+RETURN al.id AS id`;
 
 export const GRAVAR_MUSICA = `
 MERGE (m:Musica {id: $id})
@@ -186,15 +222,16 @@ export const LIGAR_ARTISTAS = `
 MATCH (m:Musica {id: $id})
 UNWIND $artistas AS x
 MATCH (a:Artista {id: x.id})
-CREATE (m)-[:INTERPRETADA_POR {papel: x.papel, ordem: toInteger(x.ordem)}]->(a)
-RETURN count(*) AS n`;
+MERGE (m)-[r:INTERPRETADA_POR]->(a)
+  ON CREATE SET r.papel = x.papel, r.ordem = toInteger(x.ordem)
+RETURN count(DISTINCT a) AS n`;
 
 export const LIGAR_PRODUTORES = `
 MATCH (m:Musica {id: $id})
 UNWIND $produtores AS pid
 MATCH (p:Produtor {id: pid})
-CREATE (m)-[:PRODUZIDA_POR]->(p)
-RETURN count(*) AS n`;
+MERGE (m)-[:PRODUZIDA_POR]->(p)
+RETURN count(DISTINCT p) AS n`;
 
 export const LIGAR_TAGS = `
 MATCH (m:Musica {id: $id})
@@ -210,14 +247,14 @@ RETURN count(*) AS n`;
 
 export const VERIFICAR_ARTISTA_E_DURACAO = `
 MATCH (m:Musica {id: $id})
-RETURN COUNT { (m)-[:INTERPRETADA_POR]->(:Artista) } AS artistas, m.duracaoSeg AS duracao`;
+RETURN size(COLLECT { MATCH (m)-[:INTERPRETADA_POR]->(a:Artista) RETURN DISTINCT a.id }) AS artistas, m.duracaoSeg AS duracao`;
 
 export const DEFINIR_METADADOS = `
 MATCH (m:Musica {id: $musicaId})
 SET m += $metadados
 RETURN m {.*} AS musica`;
 
-export const EXCLUIR_MUSICA = `MATCH (m:Musica {id: $musicaId}) DETACH DELETE m RETURN count(*) AS removidas`;
+export const EXCLUIR_MUSICA = `MATCH (m:Musica {id: $musicaId}) WITH m, m.canvas AS canvas DETACH DELETE m RETURN count(*) AS removidas, collect(canvas)[0] AS canvas`;
 
 export const LISTAR_ARTISTAS_ADMIN = `
 MATCH (a:Artista)
@@ -235,11 +272,51 @@ export const ATUALIZAR_ARTISTA = `
 MATCH (a:Artista {id: $id})
 SET a.nome = $nome, a.pais = $pais, a.chaveNome = $chaveNome, a += $extras
 RETURN a {.*} AS artista`;
-export const MUSICAS_SO_DO_ARTISTA = `
-MATCH (a:Artista {id: $id})<-[:INTERPRETADA_POR]-(m:Musica)
-WHERE COUNT { (m)-[:INTERPRETADA_POR]->(:Artista) } = 1
-RETURN collect(m.titulo)[0..5] AS titulos, count(m) AS total`;
-export const EXCLUIR_ARTISTA = `MATCH (a:Artista {id: $id}) DETACH DELETE a RETURN count(*) AS removidos`;
+export const TRAVAR_ARTISTA_E_DEPENDENTES = `
+MATCH (a:Artista {id: $id})
+SET a._bloqueio = true
+WITH a
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica)
+  WITH DISTINCT m ORDER BY m.id
+  SET m._bloqueio = true
+  RETURN count(m) AS musicas
+}
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:LANCADO_POR]-(al:Album)
+  WITH DISTINCT al ORDER BY al.id
+  SET al._bloqueio = true
+  RETURN count(al) AS albuns
+}
+RETURN a.id AS id, musicas, albuns`;
+
+export const DEPENDENTES_SO_DO_ARTISTA = `
+MATCH (a:Artista {id: $id})
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica)
+  WITH DISTINCT a, m
+  WHERE m IS NOT NULL AND NOT EXISTS { (m)-[:INTERPRETADA_POR]->(o:Artista) WHERE o <> a }
+  RETURN collect(m.titulo) AS musicas
+}
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:LANCADO_POR]-(al:Album)
+  WITH DISTINCT a, al
+  WHERE al IS NOT NULL AND NOT EXISTS { (al)-[:LANCADO_POR]->(o:Artista) WHERE o <> a }
+  RETURN collect(al.titulo) AS albuns
+}
+RETURN musicas[0..5] AS titulosMusicas, size(musicas) AS totalMusicas, albuns[0..5] AS titulosAlbuns, size(albuns) AS totalAlbuns`;
+
+export const EXCLUIR_ARTISTA = `
+MATCH (a:Artista {id: $id})
+OPTIONAL MATCH (a)<-[:INTERPRETADA_POR|LANCADO_POR]-(x)
+REMOVE x._bloqueio
+WITH DISTINCT a
+DETACH DELETE a
+RETURN count(*) AS removidos`;
 
 export const LISTAR_ALBUNS_ADMIN = `
 MATCH (al:Album)

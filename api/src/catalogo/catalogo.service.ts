@@ -23,7 +23,7 @@ export interface DadosMusica {
 
 export const PROPRIEDADES_RESERVADAS = new Set([
   'id', 'titulo', 'duracaoSeg', 'explicito', 'idioma', 'audioUrl', 'letra', 'criadoEm', 'atualizadoEm',
-  'capaUrl', 'fonte', 'fonteId', 'previa', 'licenca', 'linkOriginal', 'origem', 'importadaPor',
+  'capaUrl', 'fonte', 'fonteId', 'previa', 'licenca', 'linkOriginal', 'origem', 'importadaPor', 'canvas',
 ]);
 
 export function consultaLucene(texto: string): string | null {
@@ -44,10 +44,21 @@ export class CatalogoService {
     if (!dados.artistas?.length) throw new BadRequestException('A música precisa de pelo menos um artista.');
     const id = dados.id ?? novoId();
 
+    const artistas = dados.artistas.filter((a, i, xs) => a?.id && xs.findIndex((b) => b.id === a.id) === i);
+    const produtores = [...new Set((dados.produtores ?? []).filter(Boolean))];
+
     const trabalho = async (tx: Tx) => {
-      const ids = [...new Set(dados.artistas.map((a) => a.id))];
-      const [c] = await tx.run('Conferir artistas', Q.CONTAR_ARTISTAS_EXISTENTES, { ids });
-      if (c.n !== ids.length) throw new BadRequestException('Um ou mais artistas informados não existem.');
+      const ids = artistas.map((a) => a.id);
+      const [c] = await tx.run('Conferir e travar artistas', Q.TRAVAR_ARTISTAS, { ids });
+      if (c.n !== ids.length) throw new BadRequestException('Um ou mais artistas informados não existem. Nada foi alterado.');
+      if (produtores.length) {
+        const [p] = await tx.run('Conferir e travar produtores', Q.TRAVAR_PRODUTORES, { ids: produtores });
+        if (p.n !== produtores.length) throw new BadRequestException('Um ou mais produtores informados não existem. Nada foi alterado.');
+      }
+      if (dados.albumId) {
+        const [al] = await tx.run('Conferir e travar álbum', Q.TRAVAR_ALBUM, { albumId: dados.albumId });
+        if (!al) throw new BadRequestException('O álbum informado não existe. Nada foi alterado.');
+      }
 
       const propriedades: Record<string, unknown> = {
         titulo: dados.titulo.trim(),
@@ -63,9 +74,9 @@ export class CatalogoService {
       await tx.run('Limpar ligações da música', Q.LIMPAR_RELACOES_MUSICA, { id });
       await tx.run('Ligar artistas (INTERPRETADA_POR)', Q.LIGAR_ARTISTAS, {
         id,
-        artistas: dados.artistas.map((a, i) => ({ id: a.id, papel: a.papel ?? (i === 0 ? 'principal' : 'participacao'), ordem: int(a.ordem ?? i + 1) })),
+        artistas: artistas.map((a, i) => ({ id: a.id, papel: a.papel ?? (i === 0 ? 'principal' : 'participacao'), ordem: int(a.ordem ?? i + 1) })),
       });
-      if (dados.produtores?.length) await tx.run('Ligar produtores (PRODUZIDA_POR)', Q.LIGAR_PRODUTORES, { id, produtores: dados.produtores });
+      if (produtores.length) await tx.run('Ligar produtores (PRODUZIDA_POR)', Q.LIGAR_PRODUTORES, { id, produtores });
       const tags = [...new Set((dados.tags ?? []).map((t) => t.trim()).filter(Boolean))];
       if (tags.length) await tx.run('Ligar tags (TEM_TAG)', Q.LIGAR_TAGS, { id, tags });
       if (dados.albumId) await tx.run('Ligar álbum (CONTEM)', Q.LIGAR_ALBUM, { id, albumId: dados.albumId, faixa: int(dados.faixa ?? 1) });
@@ -95,8 +106,18 @@ export class CatalogoService {
   }
 
   async obterOuCriarAlbum(tx: Tx, id: string, titulo: string, ano: number | null, capaUrl: string | null, artistaIds: string[]) {
-    await tx.run('Gravar álbum', Q.GRAVAR_ALBUM, { id, titulo, ano: ano ? int(ano) : null, capaUrl, artistas: artistaIds });
+    await this.gravarAlbum(tx, id, titulo, ano, capaUrl, artistaIds);
     return id;
+  }
+
+  async gravarAlbum(tx: Tx, id: string, titulo: string, ano: number | null, capaUrl: string | null, artistaIds: string[]) {
+    const ids = [...new Set(artistaIds.filter(Boolean))];
+    if (!ids.length) throw new BadRequestException('O álbum precisa de pelo menos um artista.');
+    const [c] = await tx.run('Conferir e travar artistas do álbum', Q.TRAVAR_ARTISTAS, { ids });
+    if (c.n !== ids.length) throw new BadRequestException('Um ou mais artistas informados não existem. Nada foi alterado.');
+    const [r] = await tx.run('Gravar álbum', Q.GRAVAR_ALBUM, { id, titulo, ano: ano ? int(ano) : null, capaUrl, artistas: ids });
+    if (!r || r.artistas !== ids.length) throw new BadRequestException('Não foi possível ligar todos os artistas ao álbum. Nada foi alterado.');
+    return r.album;
   }
 
   async definirMetadados(musicaId: string, metadados: Record<string, unknown>) {
@@ -113,10 +134,17 @@ export class CatalogoService {
   }
 
   async excluirArtista(id: string) {
-    const [r] = await this.db.ler('Verificar músicas do artista antes de excluir', Q.MUSICAS_SO_DO_ARTISTA, { id });
-    if (r?.total > 0) {
-      throw new ConflictException(`Este artista é o único intérprete de ${r.total} música(s) (ex.: ${r.titulos.join(', ')}). Exclua ou reatribua essas músicas antes.`);
-    }
-    await this.db.escrever('Excluir artista', Q.EXCLUIR_ARTISTA, { id });
+    await this.db.transacao(async (tx) => {
+      const [t] = await tx.run('Travar artista, músicas e álbuns ligados', Q.TRAVAR_ARTISTA_E_DEPENDENTES, { id });
+      if (!t) return;
+      const [r] = await tx.run('Verificar músicas e álbuns que ficariam sem artista', Q.DEPENDENTES_SO_DO_ARTISTA, { id });
+      if (r?.totalMusicas > 0) {
+        throw new ConflictException(`Este artista é o único intérprete de ${r.totalMusicas} música(s) (ex.: ${r.titulosMusicas.join(', ')}). Exclua ou reatribua essas músicas antes.`);
+      }
+      if (r?.totalAlbuns > 0) {
+        throw new ConflictException(`Este artista é o único responsável por ${r.totalAlbuns} álbum(ns) (ex.: ${r.titulosAlbuns.join(', ')}). Exclua ou reatribua esses álbuns antes.`);
+      }
+      await tx.run('Excluir artista', Q.EXCLUIR_ARTISTA, { id });
+    });
   }
 }

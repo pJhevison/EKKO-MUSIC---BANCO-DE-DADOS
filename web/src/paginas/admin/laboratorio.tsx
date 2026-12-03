@@ -36,7 +36,7 @@ export function AdminEstatisticas() {
           {(todosArtistas.dados?.itens ?? []).map((a: any) => <option key={a.id} value={a.id}>{a.nome}</option>)}
         </select></label>
       </div>
-      {carregando && !dados ? <Carregando /> : erro ? <Erro texto={erro} tentar={recarregar} /> : !linhas.length ? <Vazio titulo="Nenhuma reprodução válida no período" texto="Reproduções com menos de 30 segundos não entram nas estatísticas." /> : (
+      {carregando && !dados ? <Carregando /> : erro ? <Erro texto={erro} tentar={recarregar} /> : !linhas.length ? <Vazio titulo="Nenhuma reprodução válida no período" texto="Reproduções abaixo do tempo mínimo não entram nas estatísticas." /> : (
         <>
           <section className="cartao-form">
             <h2>{artistaId ? `Reproduções de ${artistas[0]?.artista ?? 'artista'} por dia` : 'Soma das reproduções por dia (todos os artistas)'}</h2>

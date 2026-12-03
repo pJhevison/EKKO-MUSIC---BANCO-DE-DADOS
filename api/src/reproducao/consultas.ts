@@ -20,6 +20,8 @@ MERGE (u)-[e:ESCUTA {chave: $chave}]->(m)
 SET e.total = e.total + 1, e.ultima = ${AGORA}
 WITH m, e
 MATCH (m)-[:INTERPRETADA_POR]->(a:Artista)
+WITH DISTINCT e, a
+ORDER BY a.id
 MERGE (s:EstatisticaDiaria {chave: a.id + ':' + toString(${HOJE})})
   ON CREATE SET s.data = ${HOJE}, s.reproducoes = 0
 SET s._bloqueio = true

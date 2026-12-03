@@ -15,6 +15,10 @@ function segredoJwt(pastaMidia: string) {
     return randomBytes(48).toString('hex');
   }
 }
+function minimoSegundos() {
+  const n = Number(process.env.MINIMO_SEGUNDOS);
+  return Number.isInteger(n) && n >= 1 && n <= 600 ? n : 30;
+}
 const pastaMidia = path.resolve(process.env.PASTA_MIDIA ?? path.join(process.cwd(), 'midia'));
 
 export const config = {
@@ -35,4 +39,5 @@ export const config = {
   importarCatalogoExterno: (process.env.IMPORTAR_CATALOGO_EXTERNO ?? 'true') !== 'false',
   criarDadosDemo: (process.env.CRIAR_DADOS_DEMO ?? 'true') !== 'false',
   audiusApp: 'EKKO_MUSIC_UFAM',
+  minimoSegundos: minimoSegundos(),
 };

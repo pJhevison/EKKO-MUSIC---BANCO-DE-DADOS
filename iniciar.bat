@@ -2,10 +2,18 @@
 setlocal
 cd /d "%~dp0"
 title EKKO Music
+set "EKKO_MODO=oficial"
+set "EKKO_MINIMO_SEGUNDOS=30"
+if /i "%~1"=="apresentacao" (
+  set "EKKO_MODO=apresentacao"
+  set "EKKO_MINIMO_SEGUNDOS=10"
+)
 echo.
 echo   =============================================
 echo     EKKO Music - iniciando
 echo   =============================================
+echo.
+echo   Modo: %EKKO_MODO% - uma reproducao conta a partir de %EKKO_MINIMO_SEGUNDOS% segundos ouvidos.
 echo.
 docker info >nul 2>&1
 if errorlevel 1 (
@@ -46,6 +54,10 @@ echo.
 echo     Administrador ........ admin@ekko.com     senha Ekko@2026
 echo     Ouvinte (25 anos) .... ouvinte@ekko.com   senha Ekko@2026
 echo     Ouvinte (15 anos) .... jovem@ekko.com     senha Ekko@2026
+echo.
+echo     Modo ................. %EKKO_MODO% (minimo de %EKKO_MINIMO_SEGUNDOS% s por reproducao)
+echo                            iniciar.bat apresentacao  = 10 s
+echo                            iniciar.bat               = 30 s (oficial)
 echo.
 echo     Na primeira execucao as musicas reais sao importadas em segundo
 echo     plano (1 a 3 minutos). Para parar o sistema: parar.bat

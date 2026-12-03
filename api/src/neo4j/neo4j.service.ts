@@ -96,6 +96,13 @@ export class Neo4jService implements OnModuleDestroy {
     return this.historico.filter((h) => h.seq > desde && (!usuarioId || h.usuarioId === usuarioId)).slice(-60);
   }
 
+  async lerSemRegistro(cypher: string, parametros: Record<string, unknown> = {}) {
+    const sessao = this.driver.session({ defaultAccessMode: neo4j.session.READ });
+    try {
+      return linhas(await sessao.executeRead((tx) => tx.run(cypher, parametros)));
+    } catch (e) { throw this.traduzir(e); } finally { await sessao.close(); }
+  }
+
   async ler(rotulo: string, cypher: string, parametros: Record<string, unknown> = {}) {
     const sessao = this.driver.session({ defaultAccessMode: neo4j.session.READ });
     try {

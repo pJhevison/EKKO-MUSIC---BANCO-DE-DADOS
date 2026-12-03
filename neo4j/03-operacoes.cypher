@@ -12,6 +12,8 @@ MERGE (u)-[e:ESCUTA {chave: $chave}]->(m)
 SET e.total = e.total + 1, e.ultima = datetime({timezone: 'America/Manaus'})
 WITH m, e
 MATCH (m)-[:INTERPRETADA_POR]->(a:Artista)
+WITH DISTINCT e, a
+ORDER BY a.id
 MERGE (s:EstatisticaDiaria {chave: a.id + ':' + toString(date({timezone: 'America/Manaus'}))})
   ON CREATE SET s.data = date({timezone: 'America/Manaus'}), s.reproducoes = 0
 SET s._bloqueio = true
@@ -19,6 +21,23 @@ MERGE (a)-[:TEM_ESTATISTICA]->(s)
 SET s.reproducoes = s.reproducoes + 1
 REMOVE s._bloqueio
 RETURN e.total AS totalDoPar, count(s) AS artistasAtualizados;
+
+MATCH (a:Artista) WHERE a.id IN $ids
+WITH a ORDER BY a.id
+SET a._bloqueio = true
+REMOVE a._bloqueio
+RETURN count(DISTINCT a) AS n;
+
+MATCH (p:Produtor) WHERE p.id IN $ids
+WITH p ORDER BY p.id
+SET p._bloqueio = true
+REMOVE p._bloqueio
+RETURN count(DISTINCT p) AS n;
+
+MATCH (al:Album {id: $albumId})
+SET al._bloqueio = true
+REMOVE al._bloqueio
+RETURN al.id AS id;
 
 MERGE (m:Musica {id: $id})
 ON CREATE SET m.criadoEm = datetime({timezone: 'America/Manaus'})
@@ -36,14 +55,15 @@ RETURN count(*) AS ok;
 MATCH (m:Musica {id: $id})
 UNWIND $artistas AS x
 MATCH (a:Artista {id: x.id})
-CREATE (m)-[:INTERPRETADA_POR {papel: x.papel, ordem: toInteger(x.ordem)}]->(a)
-RETURN count(*) AS n;
+MERGE (m)-[r:INTERPRETADA_POR]->(a)
+  ON CREATE SET r.papel = x.papel, r.ordem = toInteger(x.ordem)
+RETURN count(DISTINCT a) AS n;
 
 MATCH (m:Musica {id: $id})
 UNWIND $produtores AS pid
 MATCH (p:Produtor {id: pid})
-CREATE (m)-[:PRODUZIDA_POR]->(p)
-RETURN count(*) AS n;
+MERGE (m)-[:PRODUZIDA_POR]->(p)
+RETURN count(DISTINCT p) AS n;
 
 MATCH (m:Musica {id: $id})
 UNWIND $tags AS nome
@@ -56,13 +76,68 @@ CREATE (al)-[:CONTEM {faixa: toInteger($faixa)}]->(m)
 RETURN count(*) AS n;
 
 MATCH (m:Musica {id: $id})
-RETURN COUNT { (m)-[:INTERPRETADA_POR]->(:Artista) } AS artistas, m.duracaoSeg AS duracao;
+RETURN size(COLLECT { MATCH (m)-[:INTERPRETADA_POR]->(a:Artista) RETURN DISTINCT a.id }) AS artistas, m.duracaoSeg AS duracao;
 
 MATCH (m:Musica {id: $musicaId})
 SET m += $metadados
 RETURN m {.*} AS musica;
 
-MATCH (m:Musica {id: $musicaId}) DETACH DELETE m RETURN count(*) AS removidas;
+MATCH (m:Musica {id: $musicaId}) WITH m, m.canvas AS canvas DETACH DELETE m RETURN count(*) AS removidas, collect(canvas)[0] AS canvas;
+
+MERGE (al:Album {id: $id})
+ON CREATE SET al.criadoEm = datetime({timezone: 'America/Manaus'})
+SET al.titulo = $titulo, al.ano = toInteger($ano), al.capaUrl = $capaUrl
+WITH al
+OPTIONAL MATCH (al)-[r:LANCADO_POR]->()
+DELETE r
+WITH DISTINCT al
+UNWIND $artistas AS aid
+MATCH (a:Artista {id: aid})
+MERGE (al)-[:LANCADO_POR]->(a)
+RETURN al {.*} AS album, count(a) AS artistas;
+
+MATCH (a:Artista {id: $id})
+SET a._bloqueio = true
+WITH a
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica)
+  WITH DISTINCT m ORDER BY m.id
+  SET m._bloqueio = true
+  RETURN count(m) AS musicas
+}
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:LANCADO_POR]-(al:Album)
+  WITH DISTINCT al ORDER BY al.id
+  SET al._bloqueio = true
+  RETURN count(al) AS albuns
+}
+RETURN a.id AS id, musicas, albuns;
+
+MATCH (a:Artista {id: $id})
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:INTERPRETADA_POR]-(m:Musica)
+  WITH DISTINCT a, m
+  WHERE m IS NOT NULL AND NOT EXISTS { (m)-[:INTERPRETADA_POR]->(o:Artista) WHERE o <> a }
+  RETURN collect(m.titulo) AS musicas
+}
+CALL {
+  WITH a
+  OPTIONAL MATCH (a)<-[:LANCADO_POR]-(al:Album)
+  WITH DISTINCT a, al
+  WHERE al IS NOT NULL AND NOT EXISTS { (al)-[:LANCADO_POR]->(o:Artista) WHERE o <> a }
+  RETURN collect(al.titulo) AS albuns
+}
+RETURN musicas[0..5] AS titulosMusicas, size(musicas) AS totalMusicas, albuns[0..5] AS titulosAlbuns, size(albuns) AS totalAlbuns;
+
+MATCH (a:Artista {id: $id})
+OPTIONAL MATCH (a)<-[:INTERPRETADA_POR|LANCADO_POR]-(x)
+REMOVE x._bloqueio
+WITH DISTINCT a
+DETACH DELETE a
+RETURN count(*) AS removidos;
 
 MATCH (u:Usuario {id: $usuarioId})
 CREATE (p:Playlist {id: $id, nome: $nome, descricao: $descricao, colaborativa: $colaborativa,
@@ -94,7 +169,7 @@ MATCH (u)-[s:ESCUTA]->(semente:Musica)
 WITH u, maior, semente, s ORDER BY s.total DESC, s.ultima DESC LIMIT 10
 MATCH (semente)<-[:ESCUTA]-(outro:Usuario)-[e:ESCUTA]->(rec:Musica)
 WHERE outro <> u AND NOT EXISTS { (u)-[:ESCUTA]->(rec) } AND (maior OR coalesce(rec.explicito, false) = false)
-WITH rec, count(DISTINCT outro) AS ouvintesEmComum, sum(e.total) AS forca, collect(DISTINCT semente.titulo)[0..2] AS porque
+WITH rec, count(DISTINCT outro) AS ouvintesEmComum, sum(e.total) AS forca, collect(DISTINCT CASE WHEN (maior OR coalesce(semente.explicito, false) = false) THEN semente.titulo END)[0..2] AS porque
 RETURN rec {.id, .titulo, .duracaoSeg, .explicito, .capaUrl, .previa, .fonte,
   artistas: [(rec)-[r:INTERPRETADA_POR]->(a:Artista) | a {.id, .nome, papel: r.papel, ordem: r.ordem}],
   album: [(al:Album)-[:CONTEM]->(rec) | al {.id, .titulo, .capaUrl}][0]} AS musica, ouvintesEmComum, forca, porque
@@ -120,20 +195,64 @@ RETURN b {.id, .nome, .imagemUrl} AS artista, ouvintesEmComum
 ORDER BY ouvintesEmComum DESC
 LIMIT 8;
 
-MATCH ()-[e:ESCUTA]->() CALL { WITH e DELETE e } IN TRANSACTIONS OF 10000 ROWS;
+MATCH (u:Usuario)
+CALL {
+  WITH u
+  SET u._recalculo = true
+  WITH u
+  CALL {
+    WITH u
+    MATCH (u)-[o:OUVIU]->(m:Musica)
+    WITH u, m, count(DISTINCT o) AS total, min(o.em) AS primeira, max(o.em) AS ultima
+    MERGE (u)-[e:ESCUTA {chave: u.id + ':' + m.id}]->(m)
+    SET e.total = total, e.primeira = primeira, e.ultima = ultima
+    RETURN count(*) AS gravados
+  }
+  CALL {
+    WITH u
+    MATCH (u)-[e:ESCUTA]->(m:Musica)
+    WHERE NOT EXISTS { (u)-[:OUVIU]->(m) }
+    DELETE e
+    RETURN count(*) AS removidos
+  }
+  REMOVE u._recalculo
+} IN TRANSACTIONS OF 50 ROWS;
 
-MATCH (u:Usuario)-[o:OUVIU]->(m:Musica)
-WITH u, m, count(o) AS total, min(o.em) AS primeira, max(o.em) AS ultima
-CALL { WITH u, m, total, primeira, ultima
-  CREATE (u)-[:ESCUTA {chave: u.id + ':' + m.id, total: total, primeira: primeira, ultima: ultima}]->(m)
-} IN TRANSACTIONS OF 5000 ROWS;
-
-MATCH (s:EstatisticaDiaria) CALL { WITH s DETACH DELETE s } IN TRANSACTIONS OF 5000 ROWS;
-
-MATCH (:Usuario)-[o:OUVIU]->(m:Musica)-[:INTERPRETADA_POR]->(a:Artista)
-WITH a, date(o.em) AS dia, count(*) AS n
-CALL { WITH a, dia, n
+MATCH (a:Artista)
+CALL {
+  WITH a
+  CALL {
+    WITH a
+    MATCH (a)<-[:INTERPRETADA_POR]-(:Musica)<-[o:OUVIU]-(:Usuario)
+    RETURN DISTINCT date(o.em) AS dia
+    UNION
+    WITH a
+    MATCH (a)-[:TEM_ESTATISTICA]->(s:EstatisticaDiaria)
+    RETURN s.data AS dia
+  }
+  WITH a, dia
+  ORDER BY dia
   MERGE (s:EstatisticaDiaria {chave: a.id + ':' + toString(dia)})
-  SET s.data = dia, s.reproducoes = n
+    ON CREATE SET s.data = dia, s.reproducoes = 0
+  SET s._bloqueio = true
   MERGE (a)-[:TEM_ESTATISTICA]->(s)
-} IN TRANSACTIONS OF 2000 ROWS;
+  WITH a, collect(s) AS travadas
+  CALL {
+    WITH a
+    MATCH (a)<-[:INTERPRETADA_POR]-(:Musica)<-[o:OUVIU]-(:Usuario)
+    WITH DISTINCT o
+    WITH date(o.em) AS dia, count(o) AS n
+    RETURN collect({dia: dia, n: n}) AS contagens
+  }
+  UNWIND travadas AS s
+  WITH s, coalesce([c IN contagens WHERE c.dia = s.data | c.n][0], 0) AS n
+  SET s.reproducoes = n
+  REMOVE s._bloqueio
+  WITH s, n
+  WHERE n = 0 AND s.data < date({timezone: 'America/Manaus'})
+  DETACH DELETE s
+} IN TRANSACTIONS OF 20 ROWS;
+
+MATCH (s:EstatisticaDiaria)
+WHERE NOT EXISTS { (:Artista)-[:TEM_ESTATISTICA]->(s) }
+CALL { WITH s DETACH DELETE s } IN TRANSACTIONS OF 5000 ROWS;

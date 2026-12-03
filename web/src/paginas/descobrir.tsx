@@ -21,7 +21,7 @@ export function Descobrir() {
       <Abas abas={[{ id: 'recs', rotulo: 'Recomendações' }, { id: 'grafo', rotulo: 'Sua constelação' }]} atual={aba} aoMudar={setAba} />
       {aba === 'recs' && (recs.carregando ? <Carregando texto="Percorrendo o grafo..." /> : recs.erro ? <Erro texto={recs.erro} tentar={recs.recarregar} /> : (
         grupos.every((g) => !g.itens.length)
-          ? <Vazio titulo="Ainda não conhecemos seu gosto" texto="Ouça algumas músicas por mais de 30 segundos, curta faixas ou siga artistas. As recomendações aparecem em seguida." />
+          ? <Vazio titulo="Ainda não conhecemos seu gosto" texto="Ouça algumas músicas até atingir o tempo mínimo de reprodução, curta faixas ou siga artistas. As recomendações aparecem em seguida." />
           : grupos.filter((g) => g.itens.length).map((g) => (
             <section key={g.titulo} className="prateleira">
               <div className="prateleira-topo"><h2>{g.titulo}</h2></div>
@@ -81,7 +81,7 @@ function Constelacao() {
 
   if (carregando) return <Carregando texto="Lendo seu subgrafo no Neo4j..." />;
   if (erro) return <Erro texto={erro} tentar={recarregar} />;
-  if (!dados || dados.nos.length <= 1) return <Vazio titulo="Sua constelação ainda está vazia" texto="Ela se forma com as músicas que você ouve por mais de 30 segundos." />;
+  if (!dados || dados.nos.length <= 1) return <Vazio titulo="Sua constelação ainda está vazia" texto="Ela se forma com as músicas que você ouve até atingir o tempo mínimo de reprodução." />;
 
   const abrir = (n: No) => {
     if (n.tipo === 'musica' || n.tipo === 'recomendada') navegar(`/musica/${n.ref}`);

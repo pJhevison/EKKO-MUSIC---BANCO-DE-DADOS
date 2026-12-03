@@ -190,6 +190,19 @@ export class AudioController {
     throw new NotFoundException('Esta música não possui arquivo de áudio cadastrado.');
   }
 
+  @Get('musicas/:id/canvas')
+  async canvas(@UsuarioAtual() u: UsuarioToken, @Param('id') id: string, @Res() res: Response) {
+    const [m] = await this.db.ler('Obter mini-clipe da música', Q.CANVAS_DA_MUSICA, { usuarioId: u.sub, musicaId: id });
+    if (!m) throw new NotFoundException('Música não encontrada.');
+    if (m.explicito && !m.maior) throw new ForbiddenException('Conteúdo explícito indisponível para menores de 18 anos.');
+    const arquivo: string = m.canvas ?? '';
+    if (!/^[\w.-]+\.(mp4|webm)$/i.test(arquivo)) throw new NotFoundException('Esta música não tem mini-clipe.');
+    const abs = caminhoSeguro(path.join(config.pastaMidia, 'canvas'), arquivo);
+    if (!fs.existsSync(abs)) throw new NotFoundException('Arquivo do mini-clipe não encontrado no armazenamento.');
+    const tipo = arquivo.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4';
+    return res.sendFile(abs, { acceptRanges: true, headers: { 'Content-Type': tipo, 'Cache-Control': 'private, max-age=3600' } });
+  }
+
   @Publico()
   @Get('midia/capas/:arquivo')
   capa(@Param('arquivo') arquivo: string, @Res() res: Response) {
@@ -235,6 +248,7 @@ export class CatalogoAdminController {
   async excluirMusica(@Param('id') id: string) {
     const [r] = await this.db.escrever('Excluir música', Q.EXCLUIR_MUSICA, { musicaId: id });
     if (!r?.removidas) throw new NotFoundException('Música não encontrada.');
+    if (typeof r.canvas === 'string' && /^[\w.-]+\.(mp4|webm)$/i.test(r.canvas)) fs.rmSync(path.join(config.pastaMidia, 'canvas', r.canvas), { force: true });
   }
 
   @Get('artistas')
@@ -279,11 +293,7 @@ export class CatalogoAdminController {
   @Put('albuns/:id')
   async editarAlbum(@Param('id') id: string, @Body() dto: AlbumDto) { return this.gravarAlbum(id, dto); }
   private async gravarAlbum(id: string, dto: AlbumDto) {
-    const [r] = await this.db.escrever('Gravar álbum', Q.GRAVAR_ALBUM, {
-      id, titulo: dto.titulo.trim(), ano: dto.ano ? int(dto.ano) : null, capaUrl: dto.capaUrl || null, artistas: dto.artistas,
-    });
-    if (!r) throw new BadRequestException('Nenhum dos artistas informados existe.');
-    return r.album;
+    return this.db.transacao((tx) => this.svc.gravarAlbum(tx, id, dto.titulo.trim(), dto.ano ?? null, dto.capaUrl || null, dto.artistas));
   }
   @Delete('albuns/:id') @HttpCode(204)
   async excluirAlbum(@Param('id') id: string) { await this.db.escrever('Excluir álbum', Q.EXCLUIR_ALBUM, { id }); }

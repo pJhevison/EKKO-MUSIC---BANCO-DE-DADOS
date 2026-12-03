@@ -36,6 +36,7 @@ services:
       PASTA_MUSICAS_LOCAIS: /musicas-locais
       IMPORTAR_CATALOGO_EXTERNO: "true"
       CRIAR_DADOS_DEMO: "true"
+      MINIMO_SEGUNDOS: ${EKKO_MINIMO_SEGUNDOS:-30}
       TZ: America/Manaus
     volumes:
       - midia:/dados/midia

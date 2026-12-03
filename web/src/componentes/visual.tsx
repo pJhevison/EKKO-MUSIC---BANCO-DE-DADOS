@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { usePlayer } from '../lib/player';
 
 const reduzirMovimento = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -83,5 +83,45 @@ export function Disco({ capa, tocando }: { capa?: string | null; tocando: boolea
       <div className="disco-rotulo">{capa ? <img src={capa} alt="" /> : null}</div>
       <div className="disco-furo" />
     </div>
+  );
+}
+
+export function CanvasTocando({ capa, video, tocando, children }: { capa?: string | null; video?: string | null; tocando: boolean; children?: ReactNode }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [falhou, setFalhou] = useState(false);
+  useEffect(() => { setFalhou(false); }, [video]);
+  const comVideo = !!video && !falhou;
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (tocando && !reduzirMovimento()) v.play().catch(() => undefined); else v.pause();
+  }, [tocando, comVideo, video]);
+  return (
+    <div className={`canvas-tocando ${tocando ? '' : 'pausado'} ${comVideo ? 'com-video' : ''}`}>
+      {comVideo ? (
+        <video ref={ref} key={video!} src={video!} muted loop playsInline preload="auto" poster={capa ?? undefined} onError={() => setFalhou(true)} aria-hidden />
+      ) : (
+        <div className="canvas-gerado" aria-hidden>
+          {capa ? <div className="canvas-fundo" style={{ backgroundImage: `url("${capa}")` }} /> : <div className="canvas-fundo canvas-fundo-vazio" />}
+          <div className="canvas-brilho" />
+          {capa && <img className="canvas-capa" src={capa} alt="" />}
+        </div>
+      )}
+      <div className="canvas-degrade" />
+      <div className="canvas-textos">{children}</div>
+    </div>
+  );
+}
+
+export function PreviaLetra({ letra }: { letra: string }) {
+  const [aberta, setAberta] = useState(false);
+  const linhas = letra.split(/\r?\n/);
+  const longa = linhas.filter((l) => l.trim()).length > 4;
+  return (
+    <section className={`previa-letra ${aberta || !longa ? 'aberta' : ''}`} aria-label="Letra">
+      <h4>{aberta || !longa ? 'Letra' : 'Prévia da letra'}</h4>
+      <p className="previa-letra-texto">{aberta || !longa ? letra : linhas.filter((l) => l.trim()).slice(0, 6).join('\n')}</p>
+      {longa && <button type="button" className="botao botao-fantasma botao-pequeno" onClick={() => setAberta(!aberta)} aria-expanded={aberta}>{aberta ? 'Mostrar menos' : 'Mostrar letra completa'}</button>}
+    </section>
   );
 }

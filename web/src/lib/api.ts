@@ -60,6 +60,7 @@ export async function api<T = any>(caminho: string, op: Opcoes = {}): Promise<T>
 }
 
 export const urlAudio = (id: string) => `/api/musicas/${encodeURIComponent(id)}/audio?t=${encodeURIComponent(token ?? '')}`;
+export const urlCanvas = (id: string, arquivo: string) => `/api/musicas/${encodeURIComponent(id)}/canvas?v=${encodeURIComponent(arquivo)}&t=${encodeURIComponent(token ?? '')}`;
 
 export function uuid(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {

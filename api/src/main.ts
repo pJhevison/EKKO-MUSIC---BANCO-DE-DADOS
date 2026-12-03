@@ -9,7 +9,7 @@ import { config } from './config';
 import { contexto } from './neo4j/neo4j.service';
 
 async function iniciar() {
-  for (const d of ['uploads', 'capas']) fs.mkdirSync(path.join(config.pastaMidia, d), { recursive: true });
+  for (const d of ['uploads', 'capas', 'canvas']) fs.mkdirSync(path.join(config.pastaMidia, d), { recursive: true });
   const app = await NestFactory.create(AppModule, { logger: ['log', 'warn', 'error'] });
   app.setGlobalPrefix('api');
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' }, contentSecurityPolicy: false }));

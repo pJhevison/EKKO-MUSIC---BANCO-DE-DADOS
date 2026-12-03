@@ -4,6 +4,7 @@ import { cartao } from '../catalogo/consultas';
 export const Q2_TAMBEM_OUVIRAM = `
 MATCH (u:Usuario {id: $usuarioId}), (x:Musica {id: $musicaId})
 WITH u, x, ${MAIOR_DE_IDADE} AS maior
+WHERE ${visivel('x')}
 MATCH (x)<-[:ESCUTA]-(outro:Usuario)-[e:ESCUTA]->(rec:Musica)
 WHERE outro <> u AND rec <> x
   AND NOT EXISTS { (u)-[:ESCUTA]->(rec) }
@@ -15,6 +16,8 @@ LIMIT $limite`;
 
 export const ULTIMA_OUVIDA = `
 MATCH (u:Usuario {id: $usuarioId})-[e:ESCUTA]->(m:Musica)
+WITH u, e, m, ${MAIOR_DE_IDADE} AS maior
+WHERE ${visivel()}
 RETURN m.id AS id, m.titulo AS titulo
 ORDER BY e.ultima DESC
 LIMIT 1`;
@@ -26,7 +29,7 @@ MATCH (u)-[s:ESCUTA]->(semente:Musica)
 WITH u, maior, semente, s ORDER BY s.total DESC, s.ultima DESC LIMIT 10
 MATCH (semente)<-[:ESCUTA]-(outro:Usuario)-[e:ESCUTA]->(rec:Musica)
 WHERE outro <> u AND NOT EXISTS { (u)-[:ESCUTA]->(rec) } AND ${visivel('rec')}
-WITH rec, count(DISTINCT outro) AS ouvintesEmComum, sum(e.total) AS forca, collect(DISTINCT semente.titulo)[0..2] AS porque
+WITH rec, count(DISTINCT outro) AS ouvintesEmComum, sum(e.total) AS forca, collect(DISTINCT CASE WHEN ${visivel('semente')} THEN semente.titulo END)[0..2] AS porque
 RETURN ${cartao('rec')} AS musica, ouvintesEmComum, forca, porque
 ORDER BY ouvintesEmComum DESC, forca DESC
 LIMIT $limite`;

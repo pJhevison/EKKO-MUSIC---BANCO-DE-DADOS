@@ -158,6 +158,33 @@ code, pre { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
 .disco-furo { position: absolute; inset: 48.5%; border-radius: 50%; background: var(--preto); }
 .girando-disco { animation: girar 6s linear infinite; }
 .tocando-titulo { font-family: var(--fonte-titulo); font-size: 1.15rem; font-weight: 600; }
+.canvas-tocando { position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: 62vh; margin: 4px 0 14px; border-radius: var(--raio-grande); overflow: hidden; background: var(--preto); isolation: isolate; }
+.canvas-tocando video, .canvas-gerado { position: absolute; inset: 0; width: 100%; height: 100%; }
+.canvas-tocando video { object-fit: cover; }
+.canvas-gerado { overflow: hidden; }
+.canvas-fundo { position: absolute; inset: -25%; background-size: cover; background-position: center; filter: blur(30px) saturate(1.5) brightness(.5); animation: canvas-deriva 24s ease-in-out infinite alternate; }
+.canvas-fundo-vazio { background: radial-gradient(circle at 30% 30%, var(--laranja), #2b0d00 55%, var(--preto)); filter: brightness(.7); }
+.canvas-brilho { position: absolute; inset: 0; background: radial-gradient(circle at 50% 40%, rgba(255, 90, 10, calc(.1 + var(--energia) * .3)), transparent 62%); }
+.canvas-capa { position: absolute; left: 14%; top: 10%; width: 72%; aspect-ratio: 1; object-fit: cover; border-radius: 8px;
+  box-shadow: 0 26px 60px rgba(0, 0, 0, .65), 0 0 calc(var(--energia) * 70px) rgba(255, 90, 10, calc(var(--energia) * .5));
+  animation: canvas-zoom 14s ease-in-out infinite alternate; scale: calc(1 + var(--energia) * .035); transition: scale .12s linear; }
+.canvas-degrade { position: absolute; inset: auto 0 0; height: 46%; background: linear-gradient(to top, rgba(0, 0, 0, .9), rgba(0, 0, 0, .45) 55%, transparent); pointer-events: none; }
+.canvas-textos { position: absolute; left: 16px; right: 16px; bottom: 14px; }
+.canvas-textos .tocando-titulo { font-size: 1.35rem; line-height: 1.15; text-shadow: 0 2px 12px rgba(0, 0, 0, .6); }
+.canvas-textos p { font-size: .9rem; color: rgba(255, 255, 255, .82); margin-top: 4px; }
+.canvas-tocando.pausado .canvas-fundo, .canvas-tocando.pausado .canvas-capa { animation-play-state: paused; }
+@keyframes canvas-deriva { from { transform: scale(1.05) translate(-4%, -3%) rotate(-3deg); } to { transform: scale(1.22) translate(4%, 3%) rotate(3deg); } }
+@keyframes canvas-zoom { from { transform: translateY(0) rotate(-1.2deg) scale(1); } to { transform: translateY(-2%) rotate(1.2deg) scale(1.07); } }
+.previa-letra { margin: 0 0 4px; padding: 16px 16px 14px; border-radius: var(--raio-grande); background: linear-gradient(160deg, #4a1f06, #26150b 60%, var(--superficie-2)); }
+.previa-letra h4 { font-size: .88rem; margin-bottom: 10px; }
+.previa-letra-texto { white-space: pre-line; font-size: 1.25rem; font-weight: 800; line-height: 1.45; letter-spacing: -0.01em; color: var(--branco); }
+.previa-letra:not(.aberta) .previa-letra-texto { max-height: 8.7em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 58%, transparent); mask-image: linear-gradient(to bottom, #000 58%, transparent); }
+.previa-letra.aberta .previa-letra-texto { font-size: 1.05rem; font-weight: 700; line-height: 1.6; }
+.previa-letra .botao { margin-top: 10px; }
+.campo-canvas { display: flex; gap: 14px; align-items: flex-start; }
+.campo-canvas video, .campo-canvas-vazio { flex: none; width: 72px; aspect-ratio: 3 / 4; border-radius: 6px; object-fit: cover; background: var(--superficie-3); }
+.campo-canvas-vazio { display: grid; place-items: center; color: var(--texto-suave); }
+.campo-canvas-textos { display: flex; flex-direction: column; gap: 8px; }
 .bloco-tempo { margin: 18px 0; padding: 14px; border-radius: var(--raio-grande); background: var(--superficie-2); }
 .tempo-topo { display: flex; justify-content: space-between; font-size: .88rem; margin-bottom: 8px; }
 .tempo-topo span { font-variant-numeric: tabular-nums; color: var(--laranja); font-weight: 700; }
@@ -587,6 +614,7 @@ a.indicador:hover { border-bottom-color: var(--laranja); }
   .avisos { bottom: calc(var(--altura-player) + 72px); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .canvas-fundo, .canvas-capa { animation: none; scale: 1; }
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
   .girando-disco, .acesso-ondas span, .equalizador i { animation: none !important; }
 }

@@ -17,16 +17,30 @@ export const options = {
 };
 
 export function setup() {
-  const r = http.post(`${BASE}/auth/login`, JSON.stringify({ email: 'ouvinte@ekko.com', senha: 'Ekko@2026' }), { headers: { 'Content-Type': 'application/json' } });
-  const token = r.json('token');
-  const h = { headers: { Authorization: `Bearer ${token}` } };
-  const musicas = http.get(`${BASE}/musicas/novidades?limite=100`, h).json().map((m) => m.id);
+  const json = { headers: { 'Content-Type': 'application/json' } };
+  const entrar = (email, senha) => {
+    const r = http.post(`${BASE}/auth/login`, JSON.stringify({ email, senha }), json);
+    return r.status === 200 || r.status === 201 ? r.json('token') : null;
+  };
+  const tokens = [];
+  const ouvinte = entrar('ouvinte@ekko.com', 'Ekko@2026');
+  if (ouvinte) tokens.push(ouvinte);
+  const admin = entrar('admin@ekko.com', 'Ekko@2026');
+  if (admin) {
+    const lista = http.get(`${BASE}/admin/usuarios?busca=carga-&carga=true`, { headers: { Authorization: `Bearer ${admin}` } });
+    const cargas = lista.status === 200 ? (lista.json('itens') || []).filter((u) => u.carga && u.maior).slice(0, 8) : [];
+    for (const u of cargas) { const t = entrar(u.email, 'Carga@2026'); if (t) tokens.push(t); }
+  }
+  if (!tokens.length) throw new Error('Não foi possível entrar com nenhum usuário.');
+  const musicas = http.get(`${BASE}/musicas/novidades?limite=100`, { headers: { Authorization: `Bearer ${tokens[0]}` } }).json().map((m) => m.id);
   if (!musicas.length) throw new Error('Catálogo vazio: importe músicas antes do teste.');
-  return { token, musicas };
+  console.log(`Usuários usados no teste: ${tokens.length} (ouvinte e usuários adultos da carga sintética).`);
+  return { tokens, musicas };
 }
 
 export default function (d) {
-  const h = (rota) => ({ headers: { Authorization: `Bearer ${d.token}` }, tags: { rota } });
+  const token = d.tokens[(__VU - 1) % d.tokens.length];
+  const h = (rota) => ({ headers: { Authorization: `Bearer ${token}` }, tags: { rota } });
   const m = d.musicas[Math.floor(Math.random() * d.musicas.length)];
   check(http.get(`${BASE}/eu/historico`, h('Q1_historico')), { 'Q1 200': (r) => r.status === 200 });
   check(http.get(`${BASE}/musicas/${m}`, h('Q5_catalogo')), { 'Q5 200': (r) => r.status === 200 });
