@@ -42,6 +42,7 @@ Projeto acadêmico da disciplina **Sistemas de Banco de Dados II** · Universida
 - [Arquitetura](#-arquitetura)
 - [Modelo de dados](#-modelo-de-dados)
 - [Consultas críticas](#-consultas-críticas)
+- [Requisitos atendidos](#-requisitos-atendidos)
 - [Como executar](#-como-executar)
 - [Contas de acesso](#-contas-de-acesso)
 - [Músicas e fontes de áudio](#-músicas-e-fontes-de-áudio)
@@ -236,6 +237,329 @@ As consultas completas estão em [`neo4j/02-consultas-criticas.cypher`](neo4j/02
 
 ---
 
+## ✅ Requisitos atendidos
+
+Correspondência entre os requisitos definidos para a disciplina e a implementação. Os trechos abaixo são as consultas Cypher executadas pela API; o texto completo de cada uma está no arquivo `consultas.ts` do módulo indicado.
+
+### Requisitos de origem
+
+| Código | Requisito | Onde é atendido |
+|---|---|---|
+| **RF01-P** | Registrar um grande volume de reproduções e mapear a rede de conexões para recomendações | Registro de reprodução em uma única transação (`OUVIU`, `ESCUTA`, `EstatisticaDiaria`) e recomendações por travessia do grafo (Q2) |
+| **RF02-P** | Playlists colaborativas, nas quais vários usuários adicionam ou removem faixas | Relacionamentos `CRIOU` e `COLABORA_EM`; inclusão pela consulta Q3 |
+| **RF03-P** | Metadados flexíveis: letras, múltiplos artistas, produtores e tags dinâmicas | Propriedades livres no nó `Musica`; nós `Artista`, `Produtor` e `Tag` ligados por relacionamentos |
+
+<details>
+<summary><b>RF01-P · Registro de reprodução</b> — <code>api/src/reproducao/consultas.ts</code></summary>
+
+```cypher
+MATCH (u:Usuario {id: $usuarioId}), (m:Musica {id: $musicaId})
+CREATE (u)-[:OUVIU {id: $eventoId, em: datetime({timezone: 'America/Manaus'}), segundos: toInteger($segundos)}]->(m)
+MERGE (u)-[e:ESCUTA {chave: $chave}]->(m)
+  ON CREATE SET e.total = 0, e.primeira = datetime({timezone: 'America/Manaus'})
+SET e.total = e.total + 1, e.ultima = datetime({timezone: 'America/Manaus'})
+WITH m, e
+MATCH (m)-[:INTERPRETADA_POR]->(a:Artista)
+MERGE (s:EstatisticaDiaria {chave: a.id + ':' + toString(date({timezone: 'America/Manaus'}))})
+  ON CREATE SET s.data = date({timezone: 'America/Manaus'}), s.reproducoes = 0
+SET s._bloqueio = true
+MERGE (a)-[:TEM_ESTATISTICA]->(s)
+SET s.reproducoes = s.reproducoes + 1
+REMOVE s._bloqueio
+RETURN e.total AS totalDoPar, count(s) AS artistasAtualizados
+```
+
+Cada reprodução válida cria um relacionamento `OUVIU`, incrementa o contador `ESCUTA` do par usuário-música e o contador diário de cada artista da faixa.
+
+</details>
+
+<details>
+<summary><b>RF02-P · Colaboração na playlist</b> — <code>api/src/playlists/consultas.ts</code></summary>
+
+```cypher
+MATCH (dono:Usuario {id: $usuarioId})-[:CRIOU]->(p:Playlist {id: $playlistId})
+MATCH (c:Usuario {email: $email})
+WHERE c <> dono
+MERGE (c)-[r:COLABORA_EM]->(p) ON CREATE SET r.desde = datetime({timezone: 'America/Manaus'})
+SET p.colaborativa = true, p.atualizadaEm = datetime({timezone: 'America/Manaus'})
+RETURN c {.id, .nome, .email} AS colaborador
+```
+
+Somente o dono (relacionamento `CRIOU`) convida. O convidado recebe o relacionamento `COLABORA_EM` e passa a poder adicionar e remover faixas.
+
+</details>
+
+<details>
+<summary><b>RF03-P · Metadados flexíveis</b> — <code>api/src/catalogo/consultas.ts</code></summary>
+
+```cypher
+MATCH (m:Musica {id: $musicaId})
+SET m += $metadados
+RETURN m {.*} AS musica
+```
+
+Campos novos (por exemplo `bpm`, `tom`, `versao`) são gravados apenas no nó da música, sem alterar as demais e sem migração. Artistas, produtores e tags são lidos na consulta Q5:
+
+```cypher
+RETURN m {.*} AS musica,
+  [(m)-[r:INTERPRETADA_POR]->(a:Artista) | a {.id, .nome, papel: r.papel, ordem: r.ordem}] AS artistas,
+  [(m)-[:PRODUZIDA_POR]->(p:Produtor) | p {.id, .nome}] AS produtores,
+  [(m)-[:TEM_TAG]->(t:Tag) | t.nome] AS tags
+```
+
+</details>
+
+### Requisitos funcionais
+
+| Código | Requisito | Na aplicação | No banco |
+|---|---|---|---|
+| **RF01** | Cadastro e login | Telas *Entrar* e *Criar conta* | Nó `Usuario`; busca pelo índice `usuario_email` |
+| **RF02** | Gerenciar usuários | *Administração → Usuários* | `CREATE`, `SET` e `DETACH DELETE` em `Usuario` |
+| **RF03** | Gerenciar artistas | *Administração → Artistas* | Nó `Artista` |
+| **RF04** | Gerenciar álbuns | *Administração → Álbuns* | Nó `Album` + `LANCADO_POR` |
+| **RF05** | Gerenciar músicas | *Administração → Músicas* | Nó `Musica` + `INTERPRETADA_POR`, `PRODUZIDA_POR`, `TEM_TAG`, `CONTEM` |
+| **RF06** | Criar, editar e excluir playlists | Barra lateral e página da playlist | Nó `Playlist` + `CRIOU` |
+| **RF07** | Reproduzir músicas | Player | Referência `audioUrl` no nó `Musica` |
+| **RF08** | Histórico de reprodução | *Histórico* | Consulta Q1 |
+| **RF09** | Registrar reproduções | Automático ao final da escuta | `OUVIU` + `ESCUTA` + `EstatisticaDiaria` |
+| **RF10** | Convidar colaboradores | Botão *Convidar* na playlist | `COLABORA_EM` |
+| **RF11** | Metadados variáveis | Editor de música → *Metadados flexíveis* | `SET m += $metadados` |
+| **RF12** | Recomendações | *Início*, *Descobrir* e página da música | Consulta Q2 |
+| **RF13** | Estatísticas por artista | *Administração → Estatísticas* | Consulta Q4 |
+| **RF14** | Busca textual | *Buscar* | Índice de texto completo `catalogo_busca` |
+
+<details>
+<summary><b>RF01 · Login</b> — <code>api/src/usuarios/consultas.ts</code></summary>
+
+```cypher
+MATCH (u:Usuario {email: $email})
+SET u.ultimaAtividadeEm = datetime({timezone: 'America/Manaus'})
+RETURN u.id AS id, u.nome AS nome, u.perfil AS perfil, u.senhaHash AS senhaHash
+```
+
+A senha é comparada pela API com o hash bcrypt; o banco não armazena a senha original.
+
+</details>
+
+<details>
+<summary><b>RF02 · Exclusão de usuário</b> — <code>api/src/usuarios/consultas.ts</code></summary>
+
+```cypher
+MATCH (u:Usuario {id: $id})
+OPTIONAL MATCH (u)-[:CRIOU]->(p:Playlist)
+DETACH DELETE p
+WITH DISTINCT u
+DETACH DELETE u
+RETURN count(*) AS removidos
+```
+
+</details>
+
+<details>
+<summary><b>RF05 · Vínculo da música com seus artistas</b> — <code>api/src/catalogo/consultas.ts</code></summary>
+
+```cypher
+MATCH (m:Musica {id: $id})
+UNWIND $artistas AS x
+MATCH (a:Artista {id: x.id})
+CREATE (m)-[:INTERPRETADA_POR {papel: x.papel, ordem: toInteger(x.ordem)}]->(a)
+RETURN count(*) AS n
+```
+
+</details>
+
+<details>
+<summary><b>RF06 · Criação de playlist</b> — <code>api/src/playlists/consultas.ts</code></summary>
+
+```cypher
+MATCH (u:Usuario {id: $usuarioId})
+CREATE (p:Playlist {id: $id, nome: $nome, descricao: $descricao, colaborativa: $colaborativa,
+                    criadaEm: datetime({timezone: 'America/Manaus'}), atualizadaEm: datetime({timezone: 'America/Manaus'})})
+CREATE (u)-[:CRIOU {em: datetime({timezone: 'America/Manaus'})}]->(p)
+RETURN p.id AS id
+```
+
+</details>
+
+<details>
+<summary><b>RF08 · Histórico (Q1)</b> — <code>api/src/reproducao/consultas.ts</code></summary>
+
+```cypher
+MATCH (u:Usuario {id: $usuarioId})-[o:OUVIU]->(m:Musica)
+WITH u, o, m, duration.between(u.dataNascimento, date({timezone: 'America/Manaus'})).years >= 18 AS maior
+WHERE (maior OR coalesce(m.explicito, false) = false)
+RETURN m {...} AS musica, toString(o.em) AS em, o.segundos AS segundos
+ORDER BY o.em DESC
+LIMIT $limite
+```
+
+`m {...}` representa a projeção com título, capa, artistas e álbum da faixa.
+
+</details>
+
+<details>
+<summary><b>RF12 · Recomendação (Q2)</b> — <code>api/src/recomendacao/consultas.ts</code></summary>
+
+```cypher
+MATCH (u:Usuario {id: $usuarioId}), (x:Musica {id: $musicaId})
+WITH u, x, duration.between(u.dataNascimento, date({timezone: 'America/Manaus'})).years >= 18 AS maior
+MATCH (x)<-[:ESCUTA]-(outro:Usuario)-[e:ESCUTA]->(rec:Musica)
+WHERE outro <> u AND rec <> x
+  AND NOT EXISTS { (u)-[:ESCUTA]->(rec) }
+  AND (maior OR coalesce(rec.explicito, false) = false)
+WITH rec, count(DISTINCT outro) AS ouvintesEmComum, sum(e.total) AS forca
+RETURN rec {...} AS musica, ouvintesEmComum, forca
+ORDER BY ouvintesEmComum DESC, forca DESC
+LIMIT $limite
+```
+
+</details>
+
+<details>
+<summary><b>RF13 · Estatísticas por artista (Q4)</b> — <code>api/src/reproducao/consultas.ts</code></summary>
+
+```cypher
+MATCH (s:EstatisticaDiaria)
+USING INDEX s:EstatisticaDiaria(data)
+WHERE s.data >= date({timezone: 'America/Manaus'}) - duration({days: $dias - 1})
+MATCH (a:Artista)-[:TEM_ESTATISTICA]->(s)
+WHERE $artistaId IS NULL OR a.id = $artistaId
+RETURN a.id AS artistaId, a.nome AS artista, toString(s.data) AS data, s.reproducoes AS reproducoes
+ORDER BY data, artista
+```
+
+</details>
+
+<details>
+<summary><b>RF14 · Busca textual</b> — <code>api/src/catalogo/consultas.ts</code></summary>
+
+```cypher
+CALL db.index.fulltext.queryNodes('catalogo_busca', $termo, {limit: 80}) YIELD node, score
+```
+
+O índice `catalogo_busca` cobre `Musica.titulo`, `Artista.nome` e `Album.titulo`, com o analisador `standard-folding` (ignora acentos).
+
+</details>
+
+### Regras de negócio
+
+| Código | Regra | Onde é garantida |
+|---|---|---|
+| **RN01** | A reprodução só é contabilizada a partir de 30 segundos ouvidos | Player (soma só o tempo tocado) e API (descarta eventos abaixo do mínimo); restrição `ouviu_id` para reenvios |
+| **RN02** | A mesma música não aparece duas vezes na playlist | Consulta Q3 (bloqueio da playlist) e restrição `contemfaixachave` |
+| **RN03** | Conteúdo explícito oculto para menores de 18 anos | Filtro por idade em todas as consultas que listam músicas; bloqueio do áudio e do registro de reprodução |
+| **RN04** | Só dono e colaboradores alteram a playlist; só o dono gerencia colaboradores | Relacionamentos `CRIOU` e `COLABORA_EM` verificados na Q3 e nas rotas de playlist |
+| **RN05** | Toda música tem ao menos um artista e duração maior que zero | Verificação na mesma transação de gravação |
+
+<details>
+<summary><b>RN01 · Tempo mínimo e idempotência</b> — <code>api/src/reproducao/</code></summary>
+
+```ts
+if (dto.segundos < MINIMO_SEGUNDOS) return { status: 'descartado', motivo: `Ouvida por ${dto.segundos}s (mínimo ${MINIMO_SEGUNDOS}s).` };
+```
+
+```cypher
+MATCH ()-[o:OUVIU {id: $eventoId}]->() RETURN o.id AS id
+```
+
+Eventos com menos de 30 segundos são descartados. Um evento reenviado com o mesmo `eventoId` não é contado de novo.
+
+</details>
+
+<details>
+<summary><b>RN02 e RN04 · Inclusão na playlist (Q3)</b> — <code>api/src/playlists/consultas.ts</code></summary>
+
+```cypher
+MATCH (u:Usuario {id: $usuarioId}), (p:Playlist {id: $playlistId}), (m:Musica {id: $musicaId})
+WITH u, p, m, duration.between(u.dataNascimento, date({timezone: 'America/Manaus'})).years >= 18 AS maior
+WHERE (EXISTS { (u)-[:CRIOU]->(p) } OR EXISTS { (u)-[:COLABORA_EM]->(p) })
+  AND (maior OR coalesce(m.explicito, false) = false)
+SET p.atualizadaEm = datetime({timezone: 'America/Manaus'})
+WITH u, p, m
+WHERE NOT EXISTS { (p)-[:CONTEM_FAIXA]->(m) }
+CALL {
+  WITH p
+  OPTIONAL MATCH (p)-[c:CONTEM_FAIXA]->()
+  RETURN coalesce(max(c.posicao), 0) AS ultima
+}
+CREATE (p)-[r:CONTEM_FAIXA {chave: p.id + ':' + m.id, posicao: ultima + 1,
+                            adicionadaEm: datetime({timezone: 'America/Manaus'}), adicionadaPor: u.id}]->(m)
+RETURN r.posicao AS posicao
+```
+
+A gravação de `atualizadaEm` antes da verificação bloqueia a playlist até o fim da transação e serializa inclusões simultâneas. A restrição de unicidade `contemfaixachave` impede a duplicata mesmo sob concorrência.
+
+</details>
+
+<details>
+<summary><b>RN03 · Filtro de conteúdo explícito</b></summary>
+
+```cypher
+WITH u, m, duration.between(u.dataNascimento, date({timezone: 'America/Manaus'})).years >= 18 AS maior
+WHERE (maior OR coalesce(m.explicito, false) = false)
+```
+
+A idade é calculada no próprio banco a partir de `dataNascimento`. O mesmo filtro está nas consultas de histórico, recomendação, busca, playlists, álbuns, artistas e detalhes da música.
+
+</details>
+
+<details>
+<summary><b>RN05 · Artista e duração obrigatórios</b> — <code>api/src/catalogo/</code></summary>
+
+```cypher
+MATCH (m:Musica {id: $id})
+RETURN COUNT { (m)-[:INTERPRETADA_POR]->(:Artista) } AS artistas, m.duracaoSeg AS duracao
+```
+
+```ts
+if (!v || v.artistas < 1 || !(v.duracao > 0)) throw new BadRequestException('A música precisa de artista e duração maior que zero.');
+```
+
+A verificação ocorre dentro da transação de gravação; se falhar, nenhuma alteração é confirmada.
+
+</details>
+
+### Requisitos não funcionais
+
+| Código | Requisito | Como é atendido | Verificação |
+|---|---|---|---|
+| **RNF01** | Catálogo e histórico em até 2 s; recomendação em até 3 s (p95) | Consultas iniciam por índice; contadores pré-agregados | `testes\carga.bat` (k6) e Laboratório Cypher |
+| **RNF02** | 1.000 usuários e 100.000 reproduções sem reestruturar o modelo | Modelo inalterado sob carga; gerador de massa de dados | *Administração → Dados de teste* |
+| **RNF03** | Disponibilidade de 99% e prioridade ao registro de reproduções | Endpoint `/api/health`; reenvio idempotente de eventos | Medição contínua em produção |
+| **RNF04** | Segurança | JWT com expiração de 1 h, bcrypt custo 10, perfis ADMIN e USUARIO, respostas 401/403, HTTPS | `testes\validar.bat` |
+| **RNF05** | Integridade sob concorrência | 12 restrições de unicidade; `DETACH DELETE` | 20 inclusões simultâneas: 1 aceita, 19 recusadas |
+| **RNF06** | Compatibilidade com Chrome, Firefox e Edge | Interface sem dependência de navegador específico | Roteiro manual |
+| **RNF07** | Recomendações de 2 a 3 saltos com custo proporcional à vizinhança | Travessias a partir de nó indexado | `PROFILE` no Laboratório Cypher |
+| **RNF08** | Novos campos e tags sem migração | `SET m += $metadados`; tags criadas com `MERGE` | Editor de música e consulta Q5 |
+
+<details>
+<summary><b>RNF05 · Restrições de unicidade</b> — <code>neo4j/01-esquema.cypher</code></summary>
+
+```cypher
+CREATE CONSTRAINT ouviu_id IF NOT EXISTS FOR ()-[r:OUVIU]-() REQUIRE r.id IS UNIQUE;
+CREATE CONSTRAINT escuta_chave IF NOT EXISTS FOR ()-[r:ESCUTA]-() REQUIRE r.chave IS UNIQUE;
+CREATE CONSTRAINT contemfaixachave IF NOT EXISTS FOR ()-[r:CONTEM_FAIXA]-() REQUIRE r.chave IS UNIQUE;
+```
+
+</details>
+
+<details>
+<summary><b>RNF08 · Tags dinâmicas</b> — <code>api/src/catalogo/consultas.ts</code></summary>
+
+```cypher
+MATCH (m:Musica {id: $id})
+UNWIND $tags AS nome
+MERGE (t:Tag {nome: nome})
+MERGE (m)-[:TEM_TAG]->(t)
+RETURN count(*) AS n
+```
+
+Uma tag nova é apenas um nó novo, criado no momento do uso.
+
+</details>
+
+---
+
 ## 🚀 Como executar
 
 ### Pré-requisitos
@@ -246,8 +570,8 @@ As consultas completas estão em [`neo4j/02-consultas-criticas.cypher`](neo4j/02
 ### Instalação
 
 ```bash
-git clone https://github.com/<usuario>/ekko-music.git
-cd ekko-music
+git clone https://github.com/pJhevison/EKKO-MUSIC---BANCO-DE-DADOS.git
+cd EKKO-MUSIC---BANCO-DE-DADOS
 ```
 
 **Windows (PowerShell)**
