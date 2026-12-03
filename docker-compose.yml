@@ -1,0 +1,76 @@
+name: ekko-music
+
+services:
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: ekko-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/ekkomusic2026
+      NEO4J_server_memory_heap_initial__size: 512m
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_server_memory_pagecache_size: 512m
+      NEO4J_db_temporal_timezone: America/Manaus
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_dados:/data
+      - neo4j_logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p ekkomusic2026 'RETURN 1' > /dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 15s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
+  api:
+    build: ./api
+    container_name: ekko-api
+    environment:
+      PORT: "3000"
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: ekkomusic2026
+      PASTA_MIDIA: /dados/midia
+      PASTA_MUSICAS_LOCAIS: /musicas-locais
+      IMPORTAR_CATALOGO_EXTERNO: "true"
+      CRIAR_DADOS_DEMO: "true"
+      TZ: America/Manaus
+    volumes:
+      - midia:/dados/midia
+      - ./musicas-locais:/musicas-locais:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./web
+    container_name: ekko-web
+    ports:
+      - "8080:80"
+      - "8443:443"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  k6:
+    image: grafana/k6:latest
+    profiles: ["testes"]
+    volumes:
+      - ./testes:/testes:ro
+    environment:
+      BASE_URL: http://web/api
+      DURACAO: ${DURACAO:-10m}
+      VUS: ${VUS:-50}
+    command: run --summary-export=/tmp/resumo.json /testes/carga-k6.js
+    depends_on:
+      - web
+
+volumes:
+  neo4j_dados:
+  neo4j_logs:
+  midia:

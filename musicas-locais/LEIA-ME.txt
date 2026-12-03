@@ -1,0 +1,12 @@
+Coloque nesta pasta os arquivos de audio que a equipe tem direito de usar
+(MP3, M4A, OGG, FLAC ou WAV). Subpastas sao permitidas.
+
+Na inicializacao (e pelo botao "Ler a pasta agora" em Administracao > Importar musicas)
+o EKKO le titulo, artista, album, genero, capa e letra das tags de cada arquivo e cria os
+nos Musica, Artista, Album e Tag no Neo4j. O arquivo continua aqui, fora do banco:
+o no Musica guarda apenas a referencia (audioUrl = local:pasta/<arquivo>).
+
+Dica: se o arquivo nao tiver tags, use o nome "Artista - Titulo.mp3".
+Musicas com conteudo explicito devem ser marcadas em Administracao > Musicas.
+
+Esta pasta nao vai para o repositorio Git (.gitignore) nem para o ZIP de entrega.
